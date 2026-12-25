@@ -12,12 +12,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import joblib
 import numpy as np
 
-from models.predict import MODEL_PATH
+from models.predict import MODEL_PATH, OTHER
 from models.train_baseline import load_features, make_classifier
 
 
-def save_model(feature_npz: Path, model_path: Path = MODEL_PATH):
+def save_model(feature_npz: Path, other_npz: Path, model_path: Path = MODEL_PATH):
     X, y = load_features(feature_npz, "transitions"), np.load(feature_npz)["y"]
+    if other_npz.exists():
+        X_other = np.load(other_npz)["X_transitions"]
+        X, y = np.vstack([X, X_other]), np.concatenate([y, np.full(len(X_other), OTHER)])
+    else:
+        print(f"No {other_npz}, so this model can't recognise that a raga is unknown to it.")
     clf = make_classifier(balance=True).fit(X, y)
     clf.set_params(n_jobs=1)  # threads only slow down predicting a few clips
     model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -26,4 +31,4 @@ def save_model(feature_npz: Path, model_path: Path = MODEL_PATH):
 
 
 if __name__ == "__main__":
-    save_model(Path("data/features/histogram_features.npz"))
+    save_model(Path("data/features/histogram_features.npz"), Path("data/features/other_features.npz"))

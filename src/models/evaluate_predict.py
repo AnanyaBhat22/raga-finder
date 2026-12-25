@@ -1,6 +1,7 @@
 # src/models/evaluate_predict.py
 """
-Score predict.py's method on whole recordings, leave-one-artist-out.
+Score predict.py's method on whole recordings by singers, and for unknown
+ragas also ragas, that the model was not trained on.
 
 Models are trained on annotated tonics, then each held-out recording is
 classified exactly as a new file would be. Compares annotated tonics (the best
@@ -17,65 +18,85 @@ from joblib import Parallel, delayed
 
 from data_prep.annotated_tonic import load_annotated_tonics
 from data_prep.import_recordings import add_my_recordings
-from models.predict import MAX_CLIPS, MIN_SCORE, classify_pitch, pick_evenly
+from models.predict import MAX_CLIPS, MIN_MARGIN, OTHER, classify_pitch, judge, pick_evenly
 from models.train_baseline import load_features, make_classifier
 
+CLIP_COUNTS = (1, 3, 6, 12, MAX_CLIPS)
 
-def _evaluate_artist(X, y, df, artist, tonics, clip_counts):
+
+def _evaluate_artist(X, y, df, artist):
     held_out = (df["artist"] == artist).values
-    clf = make_classifier(balance=True, n_jobs=1).fit(X[~held_out], y[~held_out])
+    # Also drop unknown ragas being tested: a new one won't have been trained on.
+    tested_unknown = df.loc[held_out & (y == OTHER), "raga"].unique()
+    train = ~held_out & ~((y == OTHER) & df["raga"].isin(tested_unknown).values)
+    clf = make_classifier(balance=True, n_jobs=1).fit(X[train], y[train])
     rows = []
-    for recording_id, rec in df[held_out].groupby("recording_id"):
+    for _, rec in df[held_out].groupby("recording_id"):
         pitch = []
         for path in rec["pitch_path"]:
             d = np.load(path)
             pitch.append((d["f0"], d["voiced_flag"], d["times"]))
-        for n in clip_counts:
+        true_tonic = rec["annotated_tonic_hz"].iloc[0]
+        for n in CLIP_COUNTS:
             clips = [pitch[i] for i in pick_evenly(len(pitch), n)]
-            for source, tonic in (("annotated", tonics[recording_id]), ("estimated", None)):
+            for source, tonic in (("annotated", true_tonic), ("estimated", None)):
                 scores, used = classify_pitch(clf, clips, tonic)
                 if scores is None:
                     continue
-                cents_off = abs((1200 * np.log2(used / tonics[recording_id]) + 600) % 1200 - 600)
+                ranked, other, _ = judge(clf.classes_, scores)
+                cents_off = abs((1200 * np.log2(used / true_tonic) + 600) % 1200 - 600)
                 rows.append({
-                    "clips": n, "tonic": source, "raga": rec["raga"].iloc[0], "artist": artist,
-                    "predicted": clf.classes_[scores.argmax()], "score": scores.max(),
-                    "tonic_ok": cents_off < 50,
+                    "clips": n, "tonic": source, "known": rec["known"].iloc[0],
+                    "raga": rec["raga"].iloc[0], "artist": artist, "predicted": ranked[0][0],
+                    "margin": ranked[0][1] - other, "tonic_ok": cents_off < 50,
                 })
     return rows
 
 
-def evaluate(feature_npz: Path, pitch_manifest_csv: Path, manifest_csv: Path):
-    df, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
-    X, y = load_features(feature_npz, "transitions"), np.load(feature_npz)["y"]
-    tonics = load_annotated_tonics(manifest_csv) | my_tonics
-    if len(df) != len(y):
+def summarise(res: pd.DataFrame, margin: float) -> dict:
+    sure, known = res["margin"] >= margin, res["known"]
+    right = res["predicted"] == res["raga"]
+    return {
+        "known: right": (known & sure & right).sum(), "wrong": (known & sure & ~right).sum(),
+        "not sure": (known & ~sure).sum(), "unknown: misnamed": (~known & sure).sum(),
+        "turned away": (~known & ~sure).sum(),
+    }
+
+
+def evaluate(feature_npz: Path, other_npz: Path, pitch_manifest_csv: Path, other_manifest_csv: Path,
+             manifest_csv: Path):
+    known, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
+    known["annotated_tonic_hz"] = known["recording_id"].map(load_annotated_tonics(manifest_csv) | my_tonics)
+    other = pd.read_csv(other_manifest_csv)
+    X_known, y_known = load_features(feature_npz, "transitions"), np.load(feature_npz)["y"]
+    X_other = np.load(other_npz)["X_transitions"]
+    if len(known) != len(X_known) or len(other) != len(X_other):
         raise SystemExit("Features are out of date. Run src/features/pitch_histogram.py first.")
-    counts = (1, 3, 6, 12, MAX_CLIPS)
-    parts = Parallel(n_jobs=-1)(
-        delayed(_evaluate_artist)(X, y, df, a, tonics, counts) for a in df["artist"].unique()
-    )
+
+    df = pd.concat([known.assign(known=True), other.assign(known=False)], ignore_index=True)
+    X = np.vstack([X_known, X_other])
+    y = np.concatenate([y_known, np.full(len(X_other), OTHER)])
+    parts = Parallel(n_jobs=-1)(delayed(_evaluate_artist)(X, y, df, a) for a in df["artist"].unique())
     res = pd.DataFrame([r for part in parts for r in part])
-    res["right"] = res["raga"] == res["predicted"]
 
-    print("=== Recordings, by number of clips used ===")
-    print(res.groupby(["clips", "tonic"])[["tonic_ok", "right"]].agg(["sum", "count"]).to_string())
-
-    print(f"\n=== Answers scoring at least {MIN_SCORE} ===")
-    sure = res[res["score"] >= MIN_SCORE]
-    print(sure.groupby(["clips", "tonic"])["right"].agg(["sum", "count"]).to_string())
+    print(f"=== Confident answers (margin >= {MIN_MARGIN}), by number of clips used ===")
+    print(pd.DataFrame({k: summarise(g, MIN_MARGIN) for k, g in res.groupby(["clips", "tonic"])}).T.to_string())
 
     final = res[(res["clips"] == MAX_CLIPS) & (res["tonic"] == "estimated")]
-    print(f"\n=== Score threshold ({MAX_CLIPS} clips, estimated tonic) ===")
-    for t in (0.0, 0.30, 0.35, 0.40, 0.45, 0.50):
-        kept = final[final["score"] >= t]
-        print(f"  score >= {t:.2f}: answers {len(kept):2d}/{len(final)}, {kept['right'].sum():2d} right")
-    print(f"\n{final.sort_values('score').drop(columns=['clips', 'tonic']).to_string(index=False)}")
+    print(f"\n=== Margin over '{OTHER}' ({MAX_CLIPS} clips, estimated tonic) ===")
+    print(pd.DataFrame({m: summarise(final, m) for m in (-1, 0, 0.05, 0.10, 0.15, 0.20)}).T.to_string())
+    print("(-1 always answers)\n\n=== Known ragas ===")
+    print(final[final["known"]].sort_values("margin").drop(columns=["clips", "tonic", "known"]).to_string(index=False))
+    print("\n=== Unknown ragas confidently misnamed ===")
+    bad = final[~final["known"] & (final["margin"] >= MIN_MARGIN)].sort_values("margin", ascending=False)
+    print(bad[["raga", "predicted", "margin", "tonic_ok"]].to_string(index=False))
 
 
 if __name__ == "__main__":
     evaluate(
         Path("data/features/histogram_features.npz"),
+        Path("data/features/other_features.npz"),
         Path("data/processed/pitch_manifest.csv"),
+        Path("data/processed/other_pitch_manifest.csv"),
         Path("data/processed/manifest.csv"),
     )

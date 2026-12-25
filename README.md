@@ -19,9 +19,10 @@ Example output:
 
 ```
 Raga: bhairavi
-  bhairavi          0.66
-  todi              0.09
-  kambhoji          0.08
+  bhairavi          0.68
+  kambhoji          0.06
+  todi              0.05
+  none of these     0.12
 Tonic: 295.4 Hz (estimated), from 40 clip(s)
 Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 ```
@@ -38,6 +39,7 @@ Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 3. Estimate the tonic as the pitch class held most often across all the clips.
 4. Count which note is sounding now against which is sounding 0.3 seconds later, as a 12x12 table relative to the tonic.
 5. Classify each clip with a Random Forest and average the scores.
+6. Name the best raga only if it clearly beats "none of these".
 
 ## Results
 
@@ -50,17 +52,27 @@ Tested on 26 recordings (2,310 clips, 14 artists) from the Saraga Carnatic datas
 | One bin per note | yes | 65% | 0.53 |
 | **Note transitions (used)** | **yes** | **67%** | **0.55** |
 
-These use the dataset's annotated tonics. For whole recordings with the tonic estimated, as in `predict`, **21 of 26 are right**. 17 of the 26 score high enough for a confident answer, and 15 of those 17 are right.
+These use Saraga's annotated tonics and only choose between the six ragas.
 
-The saved model is also trained on 4 of the author's own recordings (39 clips, one singer). They left accuracy on the Saraga recordings about the same.
+### Whole recordings, as `predict` does it
 
-F1 per raga, by clip: todi 0.80, bhairavi 0.74, kambhoji 0.64, kalyani 0.62, mohanam 0.47, shankarabharanam 0.00.
+`predict` estimates the tonic itself and can also answer "none of these", having been trained on 150 Saraga recordings in 89 other ragas. A raga is named confidently only if it scores at least 0.10 above "none of these". Tested on singers, and unknown ragas, that were kept out of training:
+
+| Recordings | Confident and right | Confident and wrong | Not sure |
+|---|---|---|---|
+| Six known ragas (30) | 13 | 0 | 17 |
+| Other ragas (150) | - | 15 | 135 |
+
+Before the "none of these" class was added, about half of the 150 were confidently misnamed. The 30 known recordings are 26 from Saraga plus 4 of the author's own.
+
+F1 per raga, by clip: todi 0.80, bhairavi 0.74, kambhoji 0.64, kalyani 0.62, mohanam 0.47, shankarabharanam 0.00 (Saraga recordings only).
 
 ### Limitations
 
-- **Shankarabharanam is never recognised.** The training data has only 4 recordings of it, from 3 singers.
-- **Other ragas can be misnamed.** In a check of 11 recordings in ragas it doesn't know, it confidently gave a wrong name to 3.
-- **The test is small.** The features and confidence limits were chosen using the same 26 recordings, so expect somewhat lower accuracy on new music.
+- **It is cautious.** More than half of the recordings in ragas it knows get "Not sure".
+- **Some unknown ragas are still misnamed,** mostly close relatives, such as Kamas or Harikambhoji as kambhoji, and Sindhubhairavi as todi.
+- **Shankarabharanam is not recognised yet.** There are only 4 recordings of it to learn from.
+- **The test is small.** The features and margin were chosen using the same recordings, so expect somewhat lower accuracy on new music.
 - Note transitions beat simple note counts by only about 2 points, so the model relies mostly on which notes are used, not on phrases.
 
 ## Rebuilding the model
@@ -72,11 +84,12 @@ uv run python src/data_prep/download_saraga.py
 uv run python src/data_prep/build_metadata.py
 uv run python src/data_prep/segment_audio.py
 uv run python src/data_prep/extract_pitch.py --batch
+uv run python src/data_prep/extract_other_ragas.py
 uv run python src/features/pitch_histogram.py
 uv run python src/models/save_model.py
 ```
 
-Pitch extraction is the slow step. Everything it produces goes in `data/`, which is not in git.
+The two pitch extraction steps are slow; the second took about 30 minutes on a 12-thread computer. Everything it produces goes in `data/`, which is not in git.
 
 ### Adding your own recordings
 

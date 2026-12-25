@@ -30,9 +30,17 @@ def predict(args) -> int:
         return 1
 
     best = result["ranked"][0][0]
-    print(f"Raga: {best}" if result["confident"] else f"Not sure. Closest match: {best}")
+    other = result["other_score"]
+    if result["confident"]:
+        print(f"Raga: {best}")
+    elif other is not None and other > result["ranked"][0][1]:
+        print(f"Not sure. It may be a raga I don't know. Closest match: {best}")
+    else:
+        print(f"Not sure. Closest match: {best}")
     for raga, score in result["ranked"][:3]:
         print(f"  {raga:18s}{score:.2f}")
+    if other is not None:
+        print(f"  {'none of these':18s}{other:.2f}")
     source = "given" if args.tonic else "estimated"
     print(f"Tonic: {result['tonic_hz']:.1f} Hz ({source}), from {result['n_clips']} clip(s)")
     if result["too_short"]:

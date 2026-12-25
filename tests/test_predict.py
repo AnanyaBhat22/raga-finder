@@ -16,7 +16,9 @@ import soundfile as sf
 
 import main
 from models import predict
-from models.predict import MAX_CLIPS, MIN_CLIPS_FOR_TONIC, MIN_SCORE, classify_pitch, pick_evenly, predict_file
+from models.predict import (
+    MAX_CLIPS, MIN_CLIPS_FOR_TONIC, MIN_SCORE, OTHER, classify_pitch, clip_starts, judge, pick_evenly, predict_file,
+)
 
 SR = 22050
 
@@ -49,6 +51,11 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(pick_evenly(3, 5).tolist(), [0, 1, 2])
         self.assertEqual(pick_evenly(100, 4).tolist(), [12, 37, 62, 87])
 
+    def test_clip_starts(self):
+        self.assertEqual(clip_starts(5).tolist(), [0])
+        self.assertEqual(clip_starts(50).tolist(), [0, 15, 30])
+        self.assertEqual(len(clip_starts(3600)), MAX_CLIPS)
+
     def test_tonic_is_pooled_unless_given(self):
         clips = [held_note(150), held_note(150), held_note(200)]
         self.assertAlmostEqual(classify_pitch(StubModel(0.9), clips)[1], 150)
@@ -58,6 +65,26 @@ class ClassifyTest(unittest.TestCase):
         f0, _, times = held_note(150)
         silent = (np.full_like(f0, np.nan), np.zeros(len(f0), dtype=bool), times)
         self.assertIsNone(classify_pitch(StubModel(0.9), [silent])[0])
+
+
+class JudgeTest(unittest.TestCase):
+    classes = np.array(["kalyani", OTHER, "todi"])
+
+    def test_clear_lead_over_other(self):
+        ranked, other, clear = judge(self.classes, np.array([0.2, 0.3, 0.5]))
+        self.assertEqual(ranked, [("todi", 0.5), ("kalyani", 0.2)])
+        self.assertEqual((other, clear), (0.3, True))
+
+    def test_small_lead_is_not_enough(self):
+        self.assertFalse(judge(self.classes, np.array([0.1, 0.42, 0.48]))[2])
+
+    def test_other_is_never_the_named_raga(self):
+        ranked, _, clear = judge(self.classes, np.array([0.1, 0.7, 0.2]))
+        self.assertEqual((ranked[0][0], clear), ("todi", False))
+
+    def test_model_without_other_uses_the_score(self):
+        self.assertTrue(judge(np.array(["kalyani", "todi"]), np.array([0.4, 0.6]))[2])
+        self.assertFalse(judge(np.array(["a", "b", "c", "d"]), np.array([0.3, 0.3, 0.2, 0.2]))[2])
 
 
 class ConfidenceTest(unittest.TestCase):
@@ -105,9 +132,18 @@ class CommandTest(unittest.TestCase):
         melody = [0.3 * np.sin(2 * np.pi * 146.8 * 2 ** (n / 12) * t) for n in (0, 4, 7, 0)]
         code, out = run_cli("predict", self.write(np.concatenate(melody)))
         self.assertEqual(code, 0, out)
-        self.assertIn("Not sure. Closest match:", out)
+        self.assertIn("Not sure.", out)
+        self.assertIn("Closest match:", out)
         self.assertIn("under about 3 minutes", out)
         self.assertIn("Tonic: 14", out)
+
+    def test_unknown_raga_message(self):
+        result = {"ranked": [("todi", 0.2)], "other_score": 0.7, "confident": False,
+                  "too_short": False, "tonic_hz": 196.0, "n_clips": 40}
+        with mock.patch.object(predict, "predict_file", return_value=result):
+            code, out = run_cli("predict", self.write(np.zeros(SR)))
+        self.assertEqual(code, 0)
+        self.assertIn("It may be a raga I don't know. Closest match: todi", out)
 
     def test_silence(self):
         code, out = run_cli("predict", self.write(np.zeros(SR * 2)))

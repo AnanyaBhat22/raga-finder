@@ -1,6 +1,7 @@
 """Tests for importing your own recordings, using generated audio."""
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ import numpy as np
 import pandas as pd
 import soundfile as sf
 
+from data_prep.extract_other_ragas import find_other_recordings
 from data_prep.import_recordings import add_my_recordings, import_recordings, read_recordings
 
 SR = 22050
@@ -60,6 +62,23 @@ class ImportTest(unittest.TestCase):
     def test_too_short(self):
         with self.assertRaisesRegex(ValueError, "longer than 20 seconds"):
             read_recordings(self.listing("a.wav,todi,Singer 1,196", seconds=10))
+
+
+class OtherRagasTest(unittest.TestCase):
+    def test_known_ragas_and_ragamalikas_are_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (common, name) in enumerate([
+                ("Thodi", "Tōḍi"), ("", "Mōhanaṁ"), ("ragamalika", "Rāgamālika"), ("Kamas", "Kamās"),
+            ]):
+                folder = Path(tmp) / str(i)
+                folder.mkdir()
+                (folder / "x.json").write_text(json.dumps(
+                    {"raaga": [{"common_name": common, "name": name}], "mbid": str(i)}), encoding="utf-8")
+                (folder / "x.mp3").touch()
+                (folder / "x.ctonic.txt").write_text("150")
+            df = find_other_recordings(Path(tmp))
+        self.assertEqual(df["raga"].tolist(), ["kamās"])
+        self.assertEqual(df["annotated_tonic_hz"].tolist(), [150.0])
 
 
 if __name__ == "__main__":

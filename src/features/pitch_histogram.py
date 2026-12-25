@@ -84,6 +84,15 @@ def build_feature_matrix(pitch_manifest_csv: Path, output_npz: Path, annotated_t
     return X
 
 
+def build_other_features(other_manifest_csv: Path, output_npz: Path):
+    """Note transitions for the ragas the classifier doesn't know, from
+    extract_other_ragas.py, relative to their annotated tonics."""
+    df = pd.read_csv(other_manifest_csv)
+    X = np.vstack([clip_to_transitions(p, t) for p, t in zip(df["pitch_path"], df["annotated_tonic_hz"])])
+    np.savez(output_npz, X_transitions=X, raga=df["raga"].to_numpy(str), artist=df["artist"].to_numpy(str))
+    print(f"Other ragas: {X.shape}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build pitch histogram and note-transition features.")
     parser.add_argument("--tonic", choices=["annotated", "estimated"], default="annotated")
@@ -95,3 +104,7 @@ if __name__ == "__main__":
         output_npz=Path("data/features/histogram_features.npz"),
         annotated_tonics=tonics,
     )
+
+    other_manifest = Path("data/processed/other_pitch_manifest.csv")
+    if other_manifest.exists():
+        build_other_features(other_manifest, Path("data/features/other_features.npz"))

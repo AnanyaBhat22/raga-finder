@@ -4,7 +4,10 @@ Predict the raga of a new recording with the model from save_model.py.
 
 Up to MAX_CLIPS 20-second clips are spread evenly over the recording. Their
 pitch is pooled to estimate one tonic, each clip is classified, and the clip
-scores are averaged. Pooling matters: one 20 s clip gives the right tonic
+scores are averaged. Besides the known ragas the model has an OTHER class,
+trained on recordings in ragas it doesn't know, so it can turn those away.
+
+Pooling matters: one 20 s clip gives the right tonic
 only about 60% of the time, and a wrong tonic usually means a wrong raga.
 """
 import os
@@ -21,8 +24,14 @@ from features.note_transitions import pitch_to_transitions
 MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "raga_model.joblib"
 MAX_CLIPS = 40
 
-# Below this averaged score the answer is reported as "not sure". Chosen with
-# evaluate_predict.py, which prints how often answers are right per threshold.
+OTHER = "other"
+
+# The best raga must score this much more than OTHER to be a confident answer.
+# Chosen with evaluate_predict.py, which prints the trade-off: a higher margin
+# misnames fewer unknown ragas but is unsure about more known ones.
+MIN_MARGIN = 0.10
+
+# Used instead for a model saved without the OTHER class.
 MIN_SCORE = 0.35
 
 # With fewer clips than this (about 3 minutes) an estimated tonic is wrong too
@@ -35,6 +44,22 @@ def pick_evenly(n_available: int, n_wanted: int) -> np.ndarray:
     if n_available <= n_wanted:
         return np.arange(n_available)
     return ((np.arange(n_wanted) + 0.5) * n_available / n_wanted).astype(int)
+
+
+def clip_starts(duration: float) -> np.ndarray:
+    """Start times (sec) of the clips to analyse in a recording."""
+    starts = np.arange(0, max(duration - CLIP_SECONDS, 0) + 1e-6, HOP_SECONDS)
+    return starts[pick_evenly(len(starts), MAX_CLIPS)]
+
+
+def judge(classes, scores):
+    """Returns (ranked known ragas with scores, OTHER's score or None, whether
+    the best raga clears the margin)."""
+    by_class = dict(zip([str(c) for c in classes], [float(s) for s in scores]))
+    other = by_class.pop(OTHER, None)
+    ranked = sorted(by_class.items(), key=lambda rs: -rs[1])
+    best = ranked[0][1]
+    return ranked, other, best >= MIN_SCORE if other is None else best - other >= MIN_MARGIN
 
 
 def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
@@ -64,27 +89,23 @@ def _clip_pitch(audio_path: str, offset: float):
 
 
 def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Path = MODEL_PATH) -> dict:
-    """Returns ranked (raga, score) pairs, whether the top one is confident,
-    the tonic used, and how many clips were analysed."""
+    """Returns ranked (raga, score) pairs, the OTHER score, whether the top
+    raga is confident, the tonic used, and how many clips were analysed."""
     clf = joblib.load(model_path)
     tonic_given = tonic_hz is not None
-    duration = sf.info(str(audio_path)).duration
-    starts = np.arange(0, max(duration - CLIP_SECONDS, 0) + 1e-6, HOP_SECONDS)
-    starts = starts[pick_evenly(len(starts), MAX_CLIPS)]
+    starts = clip_starts(sf.info(str(audio_path)).duration)
 
     n_jobs = min(len(starts), max(1, (os.cpu_count() or 2) // 2))
     pitch_clips = joblib.Parallel(n_jobs=n_jobs)(
         joblib.delayed(_clip_pitch)(str(audio_path), float(s)) for s in starts
     )
     scores, tonic_hz = classify_pitch(clf, pitch_clips, tonic_hz)
-    if scores is None:
-        ranked = []
-    else:
-        ranked = sorted(zip(clf.classes_.tolist(), scores.tolist()), key=lambda rs: -rs[1])
+    ranked, other, clear = ([], None, False) if scores is None else judge(clf.classes_, scores)
     too_short = not tonic_given and len(starts) < MIN_CLIPS_FOR_TONIC
     return {
         "ranked": ranked,
-        "confident": bool(ranked) and ranked[0][1] >= MIN_SCORE and not too_short,
+        "other_score": other,
+        "confident": clear and not too_short,
         "too_short": too_short,
         "tonic_hz": tonic_hz,
         "n_clips": len(starts),
