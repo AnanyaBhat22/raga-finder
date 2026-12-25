@@ -1,7 +1,7 @@
 [project]
 name = "raga-finder"
 version = "0.1.0"
-description = "Add your description here"
+description = "Identify the raga of a Carnatic music recording"
 requires-python = ">=3.13"
 dependencies = [
     "librosa>=1.0.0",

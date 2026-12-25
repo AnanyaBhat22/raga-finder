@@ -1,0 +1,134 @@
+"""Tests for predicting a file, using the saved model and generated audio."""
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
+
+import numpy as np
+import soundfile as sf
+
+import main
+from models import predict
+from models.predict import MAX_CLIPS, MIN_CLIPS_FOR_TONIC, MIN_SCORE, classify_pitch, pick_evenly, predict_file
+
+SR = 22050
+
+
+class StubModel:
+    """Always returns the same scores."""
+
+    def __init__(self, top):
+        self.classes_ = np.array(["kalyani", "todi"])
+        self.top = top
+
+    def predict_proba(self, X):
+        return np.tile([1 - self.top, self.top], (len(X), 1))
+
+
+def held_note(hz, frames=200):
+    return np.full(frames, float(hz)), np.ones(frames, dtype=bool), np.arange(frames) * 0.01
+
+
+def run_cli(*args):
+    out = io.StringIO()
+    with mock.patch.object(sys, "argv", ["main.py", *map(str, args)]), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = main.main()
+    return code, out.getvalue()
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_pick_evenly(self):
+        self.assertEqual(pick_evenly(3, 5).tolist(), [0, 1, 2])
+        self.assertEqual(pick_evenly(100, 4).tolist(), [12, 37, 62, 87])
+
+    def test_tonic_is_pooled_unless_given(self):
+        clips = [held_note(150), held_note(150), held_note(200)]
+        self.assertAlmostEqual(classify_pitch(StubModel(0.9), clips)[1], 150)
+        self.assertEqual(classify_pitch(StubModel(0.9), clips, 200.0)[1], 200.0)
+
+    def test_no_pitch_gives_no_scores(self):
+        f0, _, times = held_note(150)
+        silent = (np.full_like(f0, np.nan), np.zeros(len(f0), dtype=bool), times)
+        self.assertIsNone(classify_pitch(StubModel(0.9), [silent])[0])
+
+
+class ConfidenceTest(unittest.TestCase):
+    """The rules for when an answer is confident, without real pitch tracking."""
+
+    def result(self, n_clips, top, tonic=None):
+        seconds = predict.CLIP_SECONDS + (n_clips - 1) * predict.HOP_SECONDS
+        with mock.patch.object(predict.joblib, "load", return_value=StubModel(top)), \
+                mock.patch.object(predict.sf, "info", return_value=mock.Mock(duration=seconds)), \
+                mock.patch.object(predict.joblib, "Parallel", return_value=list), \
+                mock.patch.object(predict.joblib, "delayed", return_value=lambda *_: held_note(150)):
+            return predict_file(Path("any.wav"), tonic_hz=tonic)
+
+    def test_enough_audio_is_confident(self):
+        r = self.result(MIN_CLIPS_FOR_TONIC, 0.9)
+        self.assertEqual((r["n_clips"], r["confident"]), (MIN_CLIPS_FOR_TONIC, True))
+        self.assertEqual(r["ranked"][0][0], "todi")
+
+    def test_short_audio_needs_a_given_tonic(self):
+        r = self.result(MIN_CLIPS_FOR_TONIC - 1, 0.9)
+        self.assertEqual((r["too_short"], r["confident"]), (True, False))
+        self.assertTrue(self.result(1, 0.9, tonic=150.0)["confident"])
+
+    def test_low_score_is_not_confident(self):
+        with mock.patch.object(predict, "MIN_SCORE", 0.7):
+            self.assertFalse(self.result(MAX_CLIPS, 0.6)["confident"])
+        self.assertLess(MIN_SCORE, 0.6)
+
+    def test_long_audio_is_capped(self):
+        self.assertEqual(self.result(MAX_CLIPS * 3, 0.9)["n_clips"], MAX_CLIPS)
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def write(self, audio):
+        sf.write(self.dir / "a.wav", audio, SR)
+        return self.dir / "a.wav"
+
+    def test_saved_model_on_a_generated_melody(self):
+        t = np.arange(SR) / SR
+        melody = [0.3 * np.sin(2 * np.pi * 146.8 * 2 ** (n / 12) * t) for n in (0, 4, 7, 0)]
+        code, out = run_cli("predict", self.write(np.concatenate(melody)))
+        self.assertEqual(code, 0, out)
+        self.assertIn("Not sure. Closest match:", out)
+        self.assertIn("under about 3 minutes", out)
+        self.assertIn("Tonic: 14", out)
+
+    def test_silence(self):
+        code, out = run_cli("predict", self.write(np.zeros(SR * 2)))
+        self.assertEqual(code, 1)
+        self.assertIn("No clear melody", out)
+
+    def test_not_audio(self):
+        (self.dir / "bad.wav").write_text("not audio")
+        code, out = run_cli("predict", self.dir / "bad.wav")
+        self.assertEqual(code, 1)
+        self.assertIn("Can't read this audio file", out)
+
+    def test_missing_file(self):
+        code, out = run_cli("predict", self.dir / "nope.wav")
+        self.assertEqual(code, 1)
+        self.assertIn("File not found", out)
+
+    def test_silly_tonic_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            run_cli("predict", "a.wav", "--tonic", "5")
+
+
+if __name__ == "__main__":
+    unittest.main()
