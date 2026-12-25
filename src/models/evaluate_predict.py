@@ -16,6 +16,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 
 from data_prep.annotated_tonic import load_annotated_tonics
+from data_prep.import_recordings import add_my_recordings
 from models.predict import MAX_CLIPS, MIN_SCORE, classify_pitch, pick_evenly
 from models.train_baseline import load_features, make_classifier
 
@@ -45,9 +46,11 @@ def _evaluate_artist(X, y, df, artist, tonics, clip_counts):
 
 
 def evaluate(feature_npz: Path, pitch_manifest_csv: Path, manifest_csv: Path):
-    df = pd.read_csv(pitch_manifest_csv)
+    df, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
     X, y = load_features(feature_npz, "transitions"), np.load(feature_npz)["y"]
-    tonics = load_annotated_tonics(manifest_csv)
+    tonics = load_annotated_tonics(manifest_csv) | my_tonics
+    if len(df) != len(y):
+        raise SystemExit("Features are out of date. Run src/features/pitch_histogram.py first.")
     counts = (1, 3, 6, 12, MAX_CLIPS)
     parts = Parallel(n_jobs=-1)(
         delayed(_evaluate_artist)(X, y, df, a, tonics, counts) for a in df["artist"].unique()

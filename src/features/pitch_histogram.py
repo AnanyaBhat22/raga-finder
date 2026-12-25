@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from data_prep.annotated_tonic import load_annotated_tonics
+from data_prep.import_recordings import add_my_recordings
 from features.note_transitions import clip_to_transitions
 
 N_BINS = 60  # 20 cents per bin across 1200 cents
@@ -50,9 +51,13 @@ def clip_to_histogram(npz_path: str, tonic_hz: float) -> np.ndarray:
 
 
 def build_feature_matrix(pitch_manifest_csv: Path, output_npz: Path, annotated_tonics: dict | None = None) -> np.ndarray:
-    """annotated_tonics is {recording_id: tonic_hz}; None uses the estimates."""
-    df = pd.read_csv(pitch_manifest_csv)
+    """Covers Saraga plus anything from import_recordings.py.
+
+    annotated_tonics is {recording_id: tonic_hz} for Saraga; None uses the
+    estimates for everything."""
+    df, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
     if annotated_tonics is not None:
+        annotated_tonics = annotated_tonics | my_tonics
         df["tonic_hz"] = [annotated_tonics[r] for r in df["recording_id"]]
     features, transitions, labels, artists, clip_paths = [], [], [], [], []
 

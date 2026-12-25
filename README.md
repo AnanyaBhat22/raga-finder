@@ -50,13 +50,15 @@ Tested on 26 recordings (2,310 clips, 14 artists) from the Saraga Carnatic datas
 | One bin per note | yes | 65% | 0.53 |
 | **Note transitions (used)** | **yes** | **67%** | **0.55** |
 
-These use the dataset's annotated tonics. For whole recordings with the tonic estimated, as in `predict`, **21 of 26 are right**. 15 of the 26 score high enough for a confident answer, and all 15 are right.
+These use the dataset's annotated tonics. For whole recordings with the tonic estimated, as in `predict`, **21 of 26 are right**. 17 of the 26 score high enough for a confident answer, and 15 of those 17 are right.
+
+The saved model is also trained on 4 of the author's own recordings (39 clips, one singer). They left accuracy on the Saraga recordings about the same.
 
 F1 per raga, by clip: todi 0.80, bhairavi 0.74, kambhoji 0.64, kalyani 0.62, mohanam 0.47, shankarabharanam 0.00.
 
 ### Limitations
 
-- **Shankarabharanam is never recognised.** The dataset has only 3 recordings of it, from 2 artists.
+- **Shankarabharanam is never recognised.** The training data has only 4 recordings of it, from 3 singers.
 - **Other ragas can be misnamed.** In a check of 11 recordings in ragas it doesn't know, it confidently gave a wrong name to 3.
 - **The test is small.** The features and confidence limits were chosen using the same 26 recordings, so expect somewhat lower accuracy on new music.
 - Note transitions beat simple note counts by only about 2 points, so the model relies mostly on which notes are used, not on phrases.
@@ -75,6 +77,23 @@ uv run python src/models/save_model.py
 ```
 
 Pitch extraction is the slow step. Everything it produces goes in `data/`, which is not in git.
+
+### Adding your own recordings
+
+Put audio files (WAV, MP3 or FLAC, at least 3 minutes each if you can) in `data/raw/my_recordings/`, with a `recordings.csv` listing them:
+
+```
+file,raga,artist,tonic_hz
+song1.wav,mohanam,Singer 1,196.0
+```
+
+Use the same artist name for everything one person sings. `tonic_hz` is their Sa in Hz. Then import them and rebuild:
+
+```
+uv run python src/data_prep/import_recordings.py
+uv run python src/features/pitch_histogram.py
+uv run python src/models/save_model.py
+```
 
 To score the model:
 

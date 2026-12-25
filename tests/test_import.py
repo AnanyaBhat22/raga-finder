@@ -1,0 +1,66 @@
+"""Tests for importing your own recordings, using generated audio."""
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import numpy as np
+import pandas as pd
+import soundfile as sf
+
+from data_prep.import_recordings import add_my_recordings, import_recordings, read_recordings
+
+SR = 22050
+
+
+class ImportTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def listing(self, *rows, seconds=36):
+        t = np.arange(SR * seconds) / SR
+        sf.write(self.dir / "a.wav", 0.3 * np.sin(2 * np.pi * 196 * t), SR)
+        path = self.dir / "recordings.csv"
+        path.write_text("file,raga,artist,tonic_hz\n" + "\n".join(rows), encoding="utf-8")
+        return path
+
+    def test_import_and_combine_with_saraga(self):
+        out = self.dir / "my_pitch_manifest.csv"
+        with contextlib.redirect_stdout(io.StringIO()):
+            df = import_recordings(self.listing("a.wav,Mohanam,Singer 1,98"), out)
+        self.assertEqual(len(df), 2)  # windows at 0 and 15 s
+        self.assertAlmostEqual(df["tonic_hz"][0], 196, delta=2)
+        self.assertTrue(all(Path(p).exists() for p in df["pitch_path"]))
+
+        saraga = pd.DataFrame([{"recording_id": "s1", "raga": "todi"}])
+        both, tonics = add_my_recordings(saraga, out)
+        self.assertEqual(both["raga"].tolist(), ["todi", "mohanam", "mohanam"])
+        self.assertEqual(tonics, {"my_a": 98.0})
+
+    def test_nothing_imported_leaves_saraga_alone(self):
+        saraga = pd.DataFrame([{"recording_id": "s1"}])
+        both, tonics = add_my_recordings(saraga, self.dir / "none.csv")
+        self.assertIs(both, saraga)
+        self.assertEqual(tonics, {})
+
+    def test_all_problems_are_reported_together(self):
+        path = self.listing("a.wav,mohana,Singer 1,G", "gone.wav,todi,,196", "a.wav,todi,Singer 1,196")
+        with self.assertRaises(ValueError) as caught:
+            read_recordings(path)
+        for text in ("unknown raga 'mohana'", "tonic_hz must be", "gone.wav: file not found",
+                     "gone.wav: artist is empty", "a: listed more than once"):
+            self.assertIn(text, str(caught.exception))
+
+    def test_too_short(self):
+        with self.assertRaisesRegex(ValueError, "longer than 20 seconds"):
+            read_recordings(self.listing("a.wav,todi,Singer 1,196", seconds=10))
+
+
+if __name__ == "__main__":
+    unittest.main()
