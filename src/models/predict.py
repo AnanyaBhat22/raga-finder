@@ -20,7 +20,7 @@ import soundfile as sf
 from data_prep.extract_pitch import estimate_tonic, extract_f0, prepare_pitch_tracking
 from data_prep.segment_audio import CLIP_SECONDS, HOP_SECONDS
 from features.note_transitions import pitch_to_transitions
-from features.tonic import drone_spectrum, find_tonic
+from features.tonic import drone_spectrum, rank_tonics, tonic_candidates
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "raga_model.joblib"
 TONIC_MODEL_PATH = MODEL_PATH.with_name("tonic_model.joblib")
@@ -40,6 +40,11 @@ MIN_SCORE = 0.35
 # wrong too often to be confident whatever the score. Doesn't apply to a given
 # tonic. train_tonic.py and evaluate_predict.py print results by clip count.
 MIN_CLIPS_FOR_TONIC = 6
+
+# A candidate tonic scoring within this much of the best one might be the real
+# one. If it gives a different raga, and clearly, the answer is left open. This
+# matters most for singing without a tanpura, where Pa is easily taken for Sa.
+TONIC_LEAD = 2.0
 
 
 def pick_evenly(n_available: int, n_wanted: int) -> np.ndarray:
@@ -65,12 +70,30 @@ def judge(classes, scores):
     return ranked, other, best >= MIN_SCORE if other is None else best - other >= MIN_MARGIN
 
 
+def sa_name(tonic_hz: float) -> str:
+    """The nearest Western note, as singers name their shruti."""
+    notes = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    return notes[round(12 * np.log2(tonic_hz / 261.6256)) % 12]
+
+
+def verdict(result: dict) -> str:
+    """The answer in words, from predict_file()'s result."""
+    best, score = result["ranked"][0]
+    if result["sa_choices"]:
+        return "Not sure. It depends on which note is Sa"
+    if result["confident"]:
+        return f"Raga: {best}"
+    if result["other_score"] is not None and result["other_score"] > score:
+        return f"Not sure. It may be a raga I don't know. Closest match: {best}"
+    return f"Not sure. Closest match: {best}"
+
+
 def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
     """pitch_clips is a list of (f0, voiced_flag, times).
 
     Returns (scores, tonic_hz): scores is one averaged value per class in
     clf.classes_, or None if no pitch was found. Without a tonic, the most
-    held note is used, which is less reliable than find_tonic().
+    held note is used, which is less reliable than rank_tonics().
     """
     voiced = [(f0, flag & ~np.isnan(f0), times) for f0, flag, times in pitch_clips]
     voiced = [clip for clip in voiced if clip[1].any()]
@@ -87,6 +110,31 @@ def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
     return clf.predict_proba(X).mean(axis=0), tonic_hz
 
 
+def answer(clf, pitch_clips: list, tonics: list) -> dict:
+    """The answer for (tonic in Hz, score) pairs, best first, as from
+    rank_tonics(). "sa_choices" is empty, or holds the answer for each tonic
+    that might be the real one, if they lead to different ragas."""
+
+    def for_tonic(tonic_hz):
+        scores, tonic_hz = classify_pitch(clf, pitch_clips, tonic_hz)
+        ranked, other, clear = ([], None, False) if scores is None else judge(clf.classes_, scores)
+        return {"ranked": ranked, "other_score": other, "confident": clear, "tonic_hz": tonic_hz}
+
+    best = for_tonic(tonics[0][0] if tonics else None)
+    choices = []
+    if best["ranked"]:
+        ragas = {best["ranked"][0][0]}
+        for tonic_hz, score in tonics[1:]:
+            if tonics[0][1] - score < TONIC_LEAD:
+                choice = for_tonic(tonic_hz)
+                if choice["confident"] and choice["ranked"][0][0] not in ragas:
+                    ragas.add(choice["ranked"][0][0])
+                    choices.append(choice)
+    if not choices:
+        return {**best, "sa_choices": []}
+    return {**best, "confident": False, "sa_choices": [best, *choices]}
+
+
 def _analyse_clip(audio_path: str, offset: float):
     f0, voiced_flag, times, audio, sr = extract_f0(audio_path, offset=offset, duration=CLIP_SECONDS)
     return (f0, voiced_flag, times), drone_spectrum(audio, sr)
@@ -94,7 +142,8 @@ def _analyse_clip(audio_path: str, offset: float):
 
 def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Path = MODEL_PATH) -> dict:
     """Returns ranked (raga, score) pairs, the OTHER score, whether the top
-    raga is confident, the tonic used, and how many clips were analysed."""
+    raga is confident, the tonic used, other possible answers if the tonic is in
+    doubt (see answer()), and how many clips were analysed."""
     clf = joblib.load(model_path)
     tonic_given = tonic_hz is not None
     starts = clip_starts(sf.info(str(audio_path)).duration)
@@ -104,16 +153,10 @@ def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Pa
     pitch_clips, drones = zip(*joblib.Parallel(n_jobs=n_jobs)(
         joblib.delayed(_analyse_clip)(str(audio_path), float(s)) for s in starts
     ))
-    if not tonic_given:
-        tonic_hz = find_tonic(joblib.load(TONIC_MODEL_PATH), pitch_clips, drones)
-    scores, tonic_hz = classify_pitch(clf, pitch_clips, tonic_hz)
-    ranked, other, clear = ([], None, False) if scores is None else judge(clf.classes_, scores)
+    if tonic_given:
+        tonics = [(tonic_hz, 0.0)]
+    else:
+        tonics = rank_tonics(joblib.load(TONIC_MODEL_PATH), *tonic_candidates(pitch_clips, drones))
+    result = answer(clf, pitch_clips, tonics)
     too_short = not tonic_given and len(starts) < MIN_CLIPS_FOR_TONIC
-    return {
-        "ranked": ranked,
-        "other_score": other,
-        "confident": clear and not too_short,
-        "too_short": too_short,
-        "tonic_hz": tonic_hz,
-        "n_clips": len(starts),
-    }
+    return {**result, "confident": result["confident"] and not too_short, "too_short": too_short, "n_clips": len(starts)}

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raga finder</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef2f1, #101817);
+  --card: light-dark(#ffffff, #182321);
+  --ink: light-dark(#14211f, #e6efed);
+  --muted: light-dark(#536561, #9db0ac);
+  --line: light-dark(#cdd8d5, #2d3c39);
+  --accent: light-dark(#0b6b5d, #5cc9b4);
+  --on-accent: light-dark(#ffffff, #0b1a17);
+  --track: light-dark(#e3eae8, #22302d);
+  --rec: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1rem 4rem; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0; }
+h2 { font-size: 1rem; margin: 0 0 .75rem; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: .875rem; }
+.intro { margin: .5rem 0 1.5rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; margin-top: 1rem; }
+button, select, input { font: inherit; color: inherit; }
+button { min-height: 2.75rem; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; width: 100%; }
+.pick { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+#drop { border: 2px dashed var(--line); border-radius: 10px; padding: 1.25rem; }
+#drop.over { border-color: var(--accent); background: var(--track); }
+#recording { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center; }
+#clock { font-size: 1.75rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.dot { width: .75rem; height: .75rem; border-radius: 50%; background: var(--rec); }
+#chosen { margin-top: 1rem; }
+#chosen strong { overflow-wrap: anywhere; }
+audio { width: 100%; margin-top: .5rem; display: block; }
+.field { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; margin-bottom: .5rem; }
+select, input[type=number] { min-height: 2.75rem; padding: .25rem .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); max-width: 100%; }
+input[type=number] { width: 7rem; }
+#go { margin-top: 1rem; }
+#status:not(:empty) { margin-top: 1rem; }
+#status.error { color: var(--rec); font-weight: 600; }
+#raga { font-size: 2.25rem; line-height: 1.15; font-weight: 700; text-transform: capitalize; }
+#raga.unsure { text-transform: none; }
+#detail { margin-top: .25rem; }
+#scores { list-style: none; padding: 0; margin: 1.25rem 0 .5rem; }
+#scores li { display: grid; grid-template-columns: 9.5rem 1fr 2.5rem; gap: .75rem; align-items: center; padding: .25rem 0; }
+#scores .name::first-letter { text-transform: uppercase; }
+#scores .track { height: .75rem; border-radius: 4px; background: var(--track); overflow: hidden; }
+#scores .bar { display: block; height: 100%; background: var(--muted); }
+#scores .best { font-weight: 600; }
+#scores .best .bar { background: var(--accent); }
+#scores .value { text-align: right; font-variant-numeric: tabular-nums; }
+#choices { list-style: none; padding: 0; margin: 1rem 0 0; }
+#choices li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; border-top: 1px solid var(--line); padding: .75rem 0; }
+#choices .pair { flex: 1 1 12rem; }
+#choices .pair b { text-transform: capitalize; }
+#sa { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+@media (max-width: 28rem) { #scores li { grid-template-columns: 8.5rem 1fr 2.5rem; gap: .5rem; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Raga finder</h1>
+  <p class="intro muted">Knows bhairavi, kalyani, kambhoji, mohanam, shankarabharanam and todi. Your audio stays on this computer.</p>
+
+  <section class="card" aria-labelledby="h-audio">
+    <h2 id="h-audio">Your recording</h2>
+    <div id="drop">
+      <div id="picking" class="pick">
+        <button id="choose" type="button">Choose a file</button>
+        <button id="record" type="button">Record now</button>
+        <span class="muted small">or drop a file here</span>
+      </div>
+      <div id="recording" hidden>
+        <span class="dot" aria-hidden="true"></span>
+        <span id="clock" role="timer">0:00</span>
+        <button id="stop" type="button">Stop</button>
+        <span id="enough" class="muted small"></span>
+      </div>
+    </div>
+    <input id="file" type="file" accept="audio/*,video/*,.mkv,.webm,.flac" hidden>
+    <div id="chosen" hidden>
+      <strong id="name"></strong> <span id="length" class="muted"></span>
+      <audio id="player" controls></audio>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-sa">
+    <h2 id="h-sa">Sa (shruti)</h2>
+    <div class="field">
+      <select id="tonic" aria-labelledby="h-sa"></select>
+      <label id="hz-field" hidden><input id="hz" type="number" min="20" max="2000" step="0.1" inputmode="decimal"> Hz</label>
+    </div>
+    <p class="muted small">Leave it on automatic if you don't know. Recordings under a minute and a half need it for a sure answer.</p>
+  </section>
+
+  <button id="go" class="primary" type="button" disabled>Find the raga</button>
+  <p id="status" role="status"></p>
+
+  <section id="result" class="card" aria-label="Result" tabindex="-1" hidden>
+    <p id="raga"></p>
+    <p id="detail" class="muted"></p>
+    <ul id="choices" hidden></ul>
+    <div id="full">
+    <ul id="scores"></ul>
+    <p class="muted small">Scores rank the ragas. They are not the chance of being right.</p>
+    <div id="sa">
+      <div><strong id="sa-note"></strong><br><span id="sa-source" class="muted small"></span></div>
+      <button id="play-sa" type="button">Hear this Sa</button>
+    </div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const KATTAI = ["1", "1½", "2", "2½", "3", "4", "4½", "5", "5½", "6", "6½", "7"];
+const NATIVE = [".wav", ".mp3", ".flac", ".ogg"];   // the program reads these itself
+const ENOUGH_SECONDS = 95;                          // 6 clips; see MIN_CLIPS_FOR_TONIC
+const RATE = 44100;
+
+let audio = null;       // {blob, name, type}
+let recorder = null;
+let busy = false;
+let saHz = null;
+let saPicked = false;     // Sa came from "This is my Sa", so it belongs to this song only
+
+// ---------- Sa choices
+$("tonic").append(new Option("Work it out for me", ""));
+NOTES.forEach((n, i) => $("tonic").append(new Option(`${n} (${KATTAI[i]} kattai)`, (261.6256 / 2 * 2 ** (i / 12)).toFixed(1))));
+$("tonic").append(new Option("Exact frequency…", "hz"));
+$("tonic").onchange = () => {
+  saPicked = false;
+  $("hz-field").hidden = $("tonic").value !== "hz";
+  if (!$("hz-field").hidden) $("hz").focus();
+};
+
+// ---------- choosing audio
+const time = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+function setBusy(on) {
+  busy = on;
+  $("go").disabled = on || !audio;
+  $("choose").disabled = $("record").disabled = on;
+}
+
+function useAudio(blob, name) {
+  if (saPicked) { $("tonic").value = ""; $("tonic").onchange(); saPicked = false; }
+  audio = {blob, name, type: (name.match(/\.[^.]+$/) || [""])[0].toLowerCase()};
+  if ($("player").src) URL.revokeObjectURL($("player").src);
+  $("player").src = URL.createObjectURL(blob);
+  $("name").textContent = name;
+  $("length").textContent = "";
+  $("chosen").hidden = false;
+  $("result").hidden = true;
+  setStatus("");
+  setBusy(false);
+}
+$("player").onloadedmetadata = () => {
+  if (Number.isFinite($("player").duration)) $("length").textContent = time($("player").duration);
+};
+
+$("choose").onclick = () => $("file").click();
+$("file").onchange = () => { if ($("file").files[0]) useAudio($("file").files[0], $("file").files[0].name); $("file").value = ""; };
+addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", e => {
+  e.preventDefault();
+  $("drop").classList.remove("over");
+  if (!busy && !recorder && e.dataTransfer.files[0]) useAudio(e.dataTransfer.files[0], e.dataTransfer.files[0].name);
+});
+
+// ---------- recording
+$("record").onclick = async () => {
+  setStatus("");
+  let stream;
+  try {
+    // Clean-up meant for phone calls would distort singing and remove the drone.
+    stream = await navigator.mediaDevices.getUserMedia(
+      {audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
+  } catch (e) {
+    return setStatus(e.name === "NotFoundError" ? "No microphone found." :
+      "The microphone isn't available. Allow it for this page in your browser, then try again.", true);
+  }
+  const parts = [], started = performance.now();
+  recorder = new MediaRecorder(stream);
+  const tick = () => {
+    const s = (performance.now() - started) / 1000;
+    $("clock").textContent = time(s);
+    $("enough").textContent = s < ENOUGH_SECONDS ? `Sing for at least ${time(ENOUGH_SECONDS)}` : "Long enough. Longer is better.";
+  };
+  const timer = setInterval(tick, 250);
+  recorder.ondataavailable = e => parts.push(e.data);
+  recorder.onstop = () => {
+    clearInterval(timer);
+    stream.getTracks().forEach(t => t.stop());
+    const seconds = (performance.now() - started) / 1000;
+    const blob = new Blob(parts, {type: recorder.mimeType});
+    recorder = null;
+    $("recording").hidden = true;
+    $("picking").hidden = false;
+    useAudio(blob, "Your recording");
+    $("length").textContent = time(seconds);
+    $("go").focus();
+  };
+  recorder.start(1000);
+  tick();
+  $("go").disabled = true;
+  $("player").pause();
+  $("chosen").hidden = $("result").hidden = $("picking").hidden = true;
+  $("recording").hidden = false;
+  $("stop").focus();
+};
+$("stop").onclick = () => recorder && recorder.stop();
+
+// ---------- converting what the program can't read (WebM, MKV, M4A, AAC...) to WAV
+async function toWav(blob) {
+  const decoded = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
+  const channels = Array.from({length: decoded.numberOfChannels}, (_, c) => decoded.getChannelData(c));
+  const samples = new Int16Array(decoded.length);
+  for (let i = 0; i < samples.length; i++) {
+    let x = 0;
+    for (const c of channels) x += c[i];
+    samples[i] = Math.max(-1, Math.min(1, x / channels.length)) * 32767;
+  }
+  const h = new DataView(new ArrayBuffer(44));
+  const text = (at, s) => [...s].forEach((c, i) => h.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); h.setUint32(4, 36 + samples.byteLength, true); text(8, "WAVEfmt ");
+  h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, RATE, true); h.setUint32(28, RATE * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  text(36, "data"); h.setUint32(40, samples.byteLength, true);
+  return new Blob([h, samples]);
+}
+
+// ---------- asking for the raga
+async function send(blob, type, tonic) {
+  const query = new URLSearchParams({type, tonic});
+  let response;
+  try {
+    response = await fetch(`/predict?${query}`, {method: "POST", body: blob});
+  } catch {
+    throw new Error("The program isn't answering. Check that it's still running in the terminal.");
+  }
+  const body = await response.json();
+  if (!response.ok) throw Object.assign(new Error(body.message), {code: body.error});
+  return body;
+}
+
+async function convertAndSend(tonic) {
+  setStatus("Preparing the audio…");
+  let wav;
+  try { wav = await toWav(audio.blob); }
+  catch { throw new Error("This file can't be read. Try an MP3 or WAV version."); }
+  setStatus("Listening…");
+  return send(wav, ".wav", tonic);
+}
+
+$("go").onclick = async () => {
+  let tonic = $("tonic").value;
+  if (tonic === "hz") {
+    tonic = $("hz").value;
+    if (!tonic || !$("hz").checkValidity()) { setStatus("Enter Sa as a number between 20 and 2000 Hz.", true); return $("hz").focus(); }
+  }
+  $("result").hidden = true;
+  setBusy(true);
+  const started = performance.now();
+  setStatus("Listening…");
+  const timer = setInterval(() => {
+    const s = Math.floor((performance.now() - started) / 1000);
+    if (s >= 3 && $("status").textContent.startsWith("Listening")) $("status").textContent = `Listening… ${s} s. A full song can take up to a minute.`;
+  }, 1000);
+  try {
+    let result;
+    if (NATIVE.includes(audio.type)) {
+      try { result = await send(audio.blob, audio.type, tonic); }
+      catch (e) { if (e.code !== "unreadable") throw e; result = await convertAndSend(tonic); }
+    } else result = await convertAndSend(tonic);
+    clearInterval(timer);
+    setStatus("");
+    show(result);
+  } catch (e) {
+    clearInterval(timer);
+    setStatus(e.message, true);
+  }
+  setBusy(false);
+};
+
+// ---------- the answer
+const noteName = hz => {
+  const n = ((Math.round(12 * Math.log2(hz / 261.6256)) % 12) + 12) % 12;
+  return `${NOTES[n]} (${KATTAI[n]} kattai)`;
+};
+
+function button(text, onclick) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = text; b.onclick = onclick;
+  return b;
+}
+
+// Two notes could be Sa and they give different ragas: let the singer decide.
+function showChoices(r) {
+  $("raga").textContent = "Which Sa is yours?";
+  $("raga").classList.add("unsure");
+  $("detail").textContent = "More than one note could be your Sa, and the raga depends on it. Listen, then pick yours.";
+  $("choices").replaceChildren(...r.sa_choices.map(c => {
+    const li = document.createElement("li"), pair = document.createElement("span"), raga = document.createElement("b");
+    const note = noteName(c.tonic_hz);
+    raga.textContent = c.ranked[0][0];
+    pair.className = "pair"; pair.append(`Sa is ${note}: `, raga);
+    const hear = button("Hear it", () => playSa(c.tonic_hz, hear));
+    hear.setAttribute("aria-label", `Hear ${note}`);
+    const mine = button("This is my Sa", () => {
+      if (tone) tone.stop();
+      $("tonic").value = "hz"; $("tonic").onchange(); $("hz").value = c.tonic_hz.toFixed(1);
+      saPicked = true;
+      show({...c, sa_choices: [], too_short: false, tonic_given: true, n_clips: r.n_clips});
+    });
+    mine.setAttribute("aria-label", `My Sa is ${note}`);
+    li.append(pair, hear, mine);
+    return li;
+  }));
+  $("result").hidden = false;
+  $("result").focus();
+}
+
+function show(r) {
+  $("choices").hidden = !r.sa_choices.length;
+  $("full").hidden = !!r.sa_choices.length;
+  if (r.sa_choices.length) return showChoices(r);
+  const best = r.ranked[0][0];
+  $("raga").textContent = r.confident ? best : "Not sure";
+  $("raga").classList.toggle("unsure", !r.confident);
+  $("detail").textContent = r.confident ? "" : (r.other_score !== null && r.other_score > r.ranked[0][1] ? "It may be a raga I don't know. " : "") + `Closest match: ${best}.` +
+    (r.too_short ? " The recording is short, so Sa may be wrong. Choose your Sa above, or use a longer recording." : "");
+
+  const rows = r.ranked.map(([name, score], i) => ({name, score, best: i === 0}));
+  if (r.other_score !== null) rows.push({name: "none of these", score: r.other_score});
+  $("scores").replaceChildren(...rows.map(row => {
+    const li = document.createElement("li"), name = document.createElement("span"), track = document.createElement("span"),
+      bar = document.createElement("span"), value = document.createElement("span");
+    name.className = "name"; name.textContent = row.name;
+    track.className = "track"; track.ariaHidden = "true";
+    bar.className = "bar"; bar.style.width = `${row.score * 100}%`; track.append(bar);
+    value.className = "value"; value.textContent = row.score.toFixed(2);
+    if (row.best) li.className = "best";
+    li.append(name, track, value);
+    return li;
+  }));
+
+  saHz = r.tonic_hz;
+  $("sa-note").textContent = `Sa: ${noteName(saHz)}, ${saHz.toFixed(1)} Hz`;
+  $("sa-source").textContent = r.tonic_given ? "The Sa you chose" : `Worked out from ${r.n_clips} clip${r.n_clips === 1 ? "" : "s"} of the recording`;
+  $("result").hidden = false;
+  $("result").focus();
+}
+
+let tone = null;
+$("play-sa").onclick = () => playSa(saHz, $("play-sa"));
+function playSa(hz, from) {
+  if (tone) return tone.stop();
+  const label = from.textContent;
+  $("player").pause();
+  const ctx = new AudioContext(), gain = ctx.createGain(), end = ctx.currentTime + 4;
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  gain.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 0.05);
+  gain.gain.setValueAtTime(0.2, end - 0.3);
+  gain.gain.linearRampToValueAtTime(0, end);
+  tone = ctx.createOscillator();
+  tone.type = "triangle";
+  tone.frequency.value = hz;
+  tone.connect(gain).connect(ctx.destination);
+  tone.onended = () => { tone = null; ctx.close(); from.textContent = label; };
+  tone.start(); tone.stop(end);
+  from.textContent = "Stop";
+}
+</script>
+</body>
+</html>

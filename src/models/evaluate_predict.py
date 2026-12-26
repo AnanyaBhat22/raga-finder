@@ -19,7 +19,8 @@ from joblib import Parallel, delayed
 
 from data_prep.annotated_tonic import load_annotated_tonics
 from data_prep.import_recordings import add_my_recordings
-from models.predict import MAX_CLIPS, MIN_MARGIN, OTHER, classify_pitch, judge, pick_evenly
+from features.tonic import rank_tonics
+from models.predict import MAX_CLIPS, MIN_MARGIN, OTHER, answer, pick_evenly
 from models.train_baseline import load_features, make_classifier
 from models.train_tonic import cents_off, fit_tonic_model, load_candidates
 
@@ -44,22 +45,23 @@ def _evaluate_artist(X, y, df, candidates, artist):
         for n in CLIP_COUNTS:
             clips = [pitch[i] for i in pick_evenly(len(pitch), n)]
             tonics, features = candidates[recording_id].get(n, (None, None))
-            found = None if tonics is None else tonics[np.argmax(tonic_model.decision_function(features))]
-            for source, tonic in (("annotated", true_tonic), ("estimated", found)):
-                scores, used = classify_pitch(clf, clips, tonic)
-                if scores is None:
+            found = rank_tonics(tonic_model, tonics, features)
+            for source, ranked_tonics in (("annotated", [(true_tonic, 0.0)]), ("estimated", found)):
+                result = answer(clf, clips, ranked_tonics)
+                if not result["ranked"]:
                     continue
-                ranked, other, _ = judge(clf.classes_, scores)
+                ranked, other = result["ranked"], result["other_score"]
                 rows.append({
                     "clips": n, "tonic": source, "known": rec["known"].iloc[0],
                     "raga": rec["raga"].iloc[0], "artist": artist, "predicted": ranked[0][0],
-                    "margin": ranked[0][1] - other, "tonic_ok": cents_off(used, true_tonic) < 50,
+                    "margin": ranked[0][1] - other, "tonic_ok": cents_off(result["tonic_hz"], true_tonic) < 50,
+                    "sa_doubt": bool(result["sa_choices"]),
                 })
     return rows
 
 
 def summarise(res: pd.DataFrame, margin: float) -> dict:
-    sure, known = res["margin"] >= margin, res["known"]
+    sure, known = (res["margin"] >= margin) & ~(res["sa_doubt"] & (margin >= 0)), res["known"]
     right = res["predicted"] == res["raga"]
     return {
         "known: right": (known & sure & right).sum(), "wrong": (known & sure & ~right).sum(),

@@ -17,7 +17,7 @@ import soundfile as sf
 import main
 from models import predict
 from models.predict import (
-    MAX_CLIPS, MIN_CLIPS_FOR_TONIC, MIN_SCORE, OTHER, classify_pitch, clip_starts, judge, pick_evenly, predict_file,
+    TONIC_LEAD, answer, sa_name, MAX_CLIPS, MIN_CLIPS_FOR_TONIC, MIN_SCORE, OTHER, classify_pitch, clip_starts, judge, pick_evenly, predict_file,
 )
 
 SR = 22050
@@ -90,6 +90,40 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(judge(np.array(["a", "b", "c", "d"]), np.array([0.3, 0.3, 0.2, 0.2]))[2])
 
 
+class DoubtfulSaTest(unittest.TestCase):
+    """Two notes that could both be Sa, as when Pa is taken for Sa."""
+
+    def ask(self, by_tonic, *tonics):
+        """by_tonic is {tonic: (kalyani, todi, other)}."""
+        clf = mock.Mock(classes_=np.array(["kalyani", "todi", OTHER]))
+        with mock.patch.object(predict, "classify_pitch", side_effect=lambda _c, _p, hz: (np.array(by_tonic[hz]), hz)):
+            return answer(clf, [], list(tonics))
+
+    def test_two_clear_ragas_are_left_open(self):
+        r = self.ask({292.0: (0.1, 0.6, 0.3), 196.0: (0.5, 0.2, 0.3)}, (292.0, 1.0), (196.0, 0.0))
+        self.assertFalse(r["confident"])
+        self.assertEqual([(c["tonic_hz"], c["ranked"][0][0]) for c in r["sa_choices"]], [(292.0, "todi"), (196.0, "kalyani")])
+        self.assertIn("depends on which note is Sa", predict.verdict(r))
+
+    def test_no_doubt_otherwise(self):
+        todi, kalyani, weak = (0.1, 0.6, 0.3), (0.5, 0.2, 0.3), (0.35, 0.25, 0.4)
+        for name, second, score in (("unlikely Sa", kalyani, 1.0 - TONIC_LEAD), ("same raga", todi, 0.9), ("weak raga", weak, 0.9)):
+            with self.subTest(name):
+                r = self.ask({292.0: todi, 196.0: second}, (292.0, 1.0), (196.0, score))
+                self.assertEqual((r["confident"], r["sa_choices"], r["tonic_hz"]), (True, [], 292.0))
+
+    def test_note_names(self):
+        self.assertEqual([sa_name(hz) for hz in (196.0, 392.0, 292.0, 130.8, 207.7)], ["G", "G", "D", "C", "G#"])
+
+    def test_command_shows_both(self):
+        r = self.ask({292.0: (0.1, 0.6, 0.3), 196.0: (0.5, 0.2, 0.3)}, (292.0, 1.0), (196.0, 0.0))
+        with mock.patch.object(predict, "predict_file", return_value={**r, "too_short": False, "n_clips": 11}):
+            code, out = run_cli("predict", __file__)
+        self.assertEqual(code, 0)
+        self.assertIn("If Sa is D: todi   (--tonic 292.0)", out)
+        self.assertIn("If Sa is G: kalyani   (--tonic 196.0)", out)
+
+
 class ConfidenceTest(unittest.TestCase):
     """The rules for when an answer is confident, without real pitch tracking."""
 
@@ -153,7 +187,7 @@ class CommandTest(unittest.TestCase):
 
     def test_unknown_raga_message(self):
         result = {"ranked": [("todi", 0.2)], "other_score": 0.7, "confident": False,
-                  "too_short": False, "tonic_hz": 196.0, "n_clips": 40}
+                  "too_short": False, "sa_choices": [], "tonic_hz": 196.0, "n_clips": 40}
         with mock.patch.object(predict, "predict_file", return_value=result):
             code, out = run_cli("predict", self.write(np.zeros(SR)))
         self.assertEqual(code, 0)

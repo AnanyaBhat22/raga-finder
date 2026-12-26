@@ -13,7 +13,7 @@ import pandas as pd
 
 from data_prep import annotated_tonic
 from data_prep.extract_pitch import estimate_tonic
-from features.tonic import GRID_HZ, drone_spectrum, find_tonic, tonic_candidates
+from features.tonic import GRID_HZ, drone_spectrum, rank_tonics, tonic_candidates
 from models.predict import TONIC_MODEL_PATH
 
 SR = 22050
@@ -78,7 +78,7 @@ class CandidateTest(unittest.TestCase):
 
     def test_too_little_pitch(self):
         self.assertEqual(tonic_candidates([melody((0, 0.1))], [self.drone]), (None, None))
-        self.assertIsNone(find_tonic(None, [melody((0, 0.1))], [self.drone]))
+        self.assertEqual(rank_tonics(None, None, None), [])
 
 
 class SavedModelTest(unittest.TestCase):
@@ -86,8 +86,9 @@ class SavedModelTest(unittest.TestCase):
         """A singer who stays on Pa: the most held note is wrong, the drone isn't."""
         clip = melody((7, 6), (0, 2), (4, 3), (2, 1.5), (9, 1.5), (11, 1), (0, 2))
         self.assertGreater(cents_off(estimate_tonic(clip[0], clip[1])[0], SA), 400)
-        found = find_tonic(joblib.load(TONIC_MODEL_PATH), [clip], [drone_spectrum(tanpura(), SR)])
-        self.assertLess(cents_off(found, SA), 20)
+        ranked = rank_tonics(joblib.load(TONIC_MODEL_PATH), *tonic_candidates([clip], [drone_spectrum(tanpura(), SR)]))
+        self.assertLess(cents_off(ranked[0][0], SA), 20)
+        self.assertEqual(ranked, sorted(ranked, key=lambda r: -r[1]))
 
 
 class CorrectionTest(unittest.TestCase):

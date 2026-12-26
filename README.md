@@ -29,8 +29,16 @@ Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 
 - The scores rank the ragas. They are not the chance of being right.
 - Use at least a minute and a half of audio, and more if you can. Below that, the tonic (Sa) can't be estimated reliably, so the answer is always "Not sure" unless you give the tonic.
-- If you know the tonic, pass it in Hz: `--tonic 146.8`.
-- WAV, MP3 and FLAC files work.
+- If you know the tonic, pass it in Hz: `--tonic 146.8`. This helps most when there is no tanpura or shruti box in the recording, because Pa can then be mistaken for Sa.
+- WAV, MP3 and FLAC files work. For other formats, use the web page below.
+
+### In your browser
+
+```
+uv run python main.py web
+```
+
+This opens a page where you can upload or record a song and see the raga, the scores and the Sa. It runs only on your computer, and your audio isn't sent anywhere. The browser converts formats such as M4A, AAC and WebM. Press Ctrl+C in the terminal to stop it.
 
 ## How it works
 
@@ -39,7 +47,7 @@ Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 3. Find the tonic. Each often-used note is a candidate, and a small logistic regression picks the one that best fits both the melody and the drone (the steady background tones of the tanpura).
 4. Count which note is sounding now against which is sounding 0.3 seconds later, as a 12x12 table relative to the tonic.
 5. Classify each clip with a Random Forest and average the scores.
-6. Name the best raga only if it clearly beats "none of these".
+6. Name the best raga only if it clearly beats "none of these". If another note could also be the tonic and clearly gives a different raga, show both instead.
 
 ## Results
 
@@ -61,7 +69,7 @@ These use Saraga's annotated tonics and only choose between the six ragas.
 | Recordings | Confident and right | Confident and wrong | Not sure |
 |---|---|---|---|
 | Six known ragas (30) | 16 | 0 | 14 |
-| Other ragas (150) | - | 14 | 136 |
+| Other ragas (150) | - | 13 | 137 |
 
 Before the "none of these" class was added, about half of the 150 were confidently misnamed. The 30 known recordings are 26 from Saraga plus 4 of the author's own.
 
@@ -142,9 +150,10 @@ They take under a minute and use generated audio, so they don't need the dataset
 
 | Path | Contents |
 |---|---|
-| `main.py` | The `predict` command |
+| `main.py` | The `predict` and `web` commands |
 | `src/data_prep/` | Download, clip, track pitch, read tonics |
 | `src/features/` | Pitch features, finding the tonic, and the artist split |
 | `src/models/` | Training, evaluation and prediction |
+| `src/web/` | The web page and its local server |
 | `models/` | The saved raga model and tonic finder |
 | `tests/` | Tests |

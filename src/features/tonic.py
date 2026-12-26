@@ -106,9 +106,9 @@ def tonic_candidates(pitch_clips: list, drones: list):
     return np.array(tonics), np.array(features)
 
 
-def find_tonic(model, pitch_clips: list, drones: list) -> float | None:
-    """The best-scoring candidate in Hz, or None if there is too little pitch."""
-    tonics, features = tonic_candidates(pitch_clips, drones)
+def rank_tonics(model, tonics, features) -> list:
+    """(tonic in Hz, score) pairs from tonic_candidates(), best first."""
     if tonics is None:
-        return None
-    return float(tonics[np.argmax(model.decision_function(features))])
+        return []
+    scores = model.decision_function(features)
+    return [(float(tonics[i]), float(scores[i])) for i in np.argsort(-scores, kind="stable")]
