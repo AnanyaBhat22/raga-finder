@@ -4,8 +4,9 @@ Score predict.py's method on whole recordings by singers, and for unknown
 ragas also ragas, that the model was not trained on.
 
 Models are trained on annotated tonics, then each held-out recording is
-classified exactly as a new file would be. Compares annotated tonics (the best
-case) with estimated ones, for different numbers of 20 s clips.
+classified as a new file would be, with the tonic finder also trained without
+that singer. Compares annotated tonics (the best case) with estimated ones, for
+different numbers of 20 s clips.
 """
 import sys
 from pathlib import Path
@@ -20,18 +21,21 @@ from data_prep.annotated_tonic import load_annotated_tonics
 from data_prep.import_recordings import add_my_recordings
 from models.predict import MAX_CLIPS, MIN_MARGIN, OTHER, classify_pitch, judge, pick_evenly
 from models.train_baseline import load_features, make_classifier
+from models.train_tonic import cents_off, fit_tonic_model, load_candidates
 
 CLIP_COUNTS = (1, 3, 6, 12, MAX_CLIPS)
 
 
-def _evaluate_artist(X, y, df, artist):
+def _evaluate_artist(X, y, df, candidates, artist):
     held_out = (df["artist"] == artist).values
     # Also drop unknown ragas being tested: a new one won't have been trained on.
     tested_unknown = df.loc[held_out & (y == OTHER), "raga"].unique()
     train = ~held_out & ~((y == OTHER) & df["raga"].isin(tested_unknown).values)
     clf = make_classifier(balance=True, n_jobs=1).fit(X[train], y[train])
+    tonic_model = fit_tonic_model(candidates, without_artist=artist)
+    candidates = {rec["recording_id"]: rec["candidates"] for rec in candidates}
     rows = []
-    for _, rec in df[held_out].groupby("recording_id"):
+    for recording_id, rec in df[held_out].groupby("recording_id"):
         pitch = []
         for path in rec["pitch_path"]:
             d = np.load(path)
@@ -39,16 +43,17 @@ def _evaluate_artist(X, y, df, artist):
         true_tonic = rec["annotated_tonic_hz"].iloc[0]
         for n in CLIP_COUNTS:
             clips = [pitch[i] for i in pick_evenly(len(pitch), n)]
-            for source, tonic in (("annotated", true_tonic), ("estimated", None)):
+            tonics, features = candidates[recording_id].get(n, (None, None))
+            found = None if tonics is None else tonics[np.argmax(tonic_model.decision_function(features))]
+            for source, tonic in (("annotated", true_tonic), ("estimated", found)):
                 scores, used = classify_pitch(clf, clips, tonic)
                 if scores is None:
                     continue
                 ranked, other, _ = judge(clf.classes_, scores)
-                cents_off = abs((1200 * np.log2(used / true_tonic) + 600) % 1200 - 600)
                 rows.append({
                     "clips": n, "tonic": source, "known": rec["known"].iloc[0],
                     "raga": rec["raga"].iloc[0], "artist": artist, "predicted": ranked[0][0],
-                    "margin": ranked[0][1] - other, "tonic_ok": cents_off < 50,
+                    "margin": ranked[0][1] - other, "tonic_ok": cents_off(used, true_tonic) < 50,
                 })
     return rows
 
@@ -76,7 +81,8 @@ def evaluate(feature_npz: Path, other_npz: Path, pitch_manifest_csv: Path, other
     df = pd.concat([known.assign(known=True), other.assign(known=False)], ignore_index=True)
     X = np.vstack([X_known, X_other])
     y = np.concatenate([y_known, np.full(len(X_other), OTHER)])
-    parts = Parallel(n_jobs=-1)(delayed(_evaluate_artist)(X, y, df, a) for a in df["artist"].unique())
+    candidates = load_candidates()
+    parts = Parallel(n_jobs=-1)(delayed(_evaluate_artist)(X, y, df, candidates, a) for a in df["artist"].unique())
     res = pd.DataFrame([r for part in parts for r in part])
 
     print(f"=== Confident answers (margin >= {MIN_MARGIN}), by number of clips used ===")
@@ -93,6 +99,7 @@ def evaluate(feature_npz: Path, other_npz: Path, pitch_manifest_csv: Path, other
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")  # raga names have letters some consoles lack
     evaluate(
         Path("data/features/histogram_features.npz"),
         Path("data/features/other_features.npz"),

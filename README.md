@@ -19,16 +19,16 @@ Example output:
 
 ```
 Raga: bhairavi
-  bhairavi          0.68
-  kambhoji          0.06
-  todi              0.05
-  none of these     0.12
-Tonic: 295.4 Hz (estimated), from 40 clip(s)
+  bhairavi          0.73
+  kambhoji          0.05
+  mohanam           0.05
+  none of these     0.10
+Tonic: 146.8 Hz (estimated), from 40 clip(s)
 Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 ```
 
 - The scores rank the ragas. They are not the chance of being right.
-- Use at least 3 minutes of audio. Below that, the tonic (Sa) can't be estimated reliably, so the answer is always "Not sure" unless you give the tonic.
+- Use at least a minute and a half of audio, and more if you can. Below that, the tonic (Sa) can't be estimated reliably, so the answer is always "Not sure" unless you give the tonic.
 - If you know the tonic, pass it in Hz: `--tonic 146.8`.
 - WAV, MP3 and FLAC files work.
 
@@ -36,7 +36,7 @@ Only knows: bhairavi, kalyani, kambhoji, mohanam, shankarabharanam, todi
 
 1. Take up to 40 clips of 20 seconds, spread evenly over the recording.
 2. Track the pitch of the melody in each clip with pYIN.
-3. Estimate the tonic as the pitch class held most often across all the clips.
+3. Find the tonic. Each often-used note is a candidate, and a small logistic regression picks the one that best fits both the melody and the drone (the steady background tones of the tanpura).
 4. Count which note is sounding now against which is sounding 0.3 seconds later, as a 12x12 table relative to the tonic.
 5. Classify each clip with a Random Forest and average the scores.
 6. Name the best raga only if it clearly beats "none of these".
@@ -60,16 +60,28 @@ These use Saraga's annotated tonics and only choose between the six ragas.
 
 | Recordings | Confident and right | Confident and wrong | Not sure |
 |---|---|---|---|
-| Six known ragas (30) | 13 | 0 | 17 |
-| Other ragas (150) | - | 15 | 135 |
+| Six known ragas (30) | 16 | 0 | 14 |
+| Other ragas (150) | - | 14 | 136 |
 
 Before the "none of these" class was added, about half of the 150 were confidently misnamed. The 30 known recordings are 26 from Saraga plus 4 of the author's own.
 
 F1 per raga, by clip: todi 0.80, bhairavi 0.74, kambhoji 0.64, kalyani 0.62, mohanam 0.47, shankarabharanam 0.00 (Saraga recordings only).
 
+### Finding the tonic
+
+A wrong tonic usually means a wrong raga, so this was tested by itself on Saraga's 176 recordings, again leaving each singer out:
+
+| 20 s clips used | Most held note | Melody and drone (used) |
+|---|---|---|
+| 1 | 65% | 84% |
+| 6 | 86% | 99% |
+| 40 | 90% | 99% |
+
+Sixteen of Saraga's tonic annotations appear to be wrong, giving Pa or Ma instead of Sa. They were found with this method, and are corrected in `src/data_prep/annotated_tonic.py`, which gives the evidence. The scores above count the corrected values as the truth.
+
 ### Limitations
 
-- **It is cautious.** More than half of the recordings in ragas it knows get "Not sure".
+- **It is cautious.** Nearly half of the recordings in ragas it knows get "Not sure".
 - **Some unknown ragas are still misnamed,** mostly close relatives, such as Kamas or Harikambhoji as kambhoji, and Sindhubhairavi as todi.
 - **Shankarabharanam is not recognised yet.** There are only 4 recordings of it to learn from.
 - **The test is small.** The features and margin were chosen using the same recordings, so expect somewhat lower accuracy on new music.
@@ -85,6 +97,7 @@ uv run python src/data_prep/build_metadata.py
 uv run python src/data_prep/segment_audio.py
 uv run python src/data_prep/extract_pitch.py --batch
 uv run python src/data_prep/extract_other_ragas.py
+uv run python src/models/train_tonic.py
 uv run python src/features/pitch_histogram.py
 uv run python src/models/save_model.py
 ```
@@ -93,7 +106,7 @@ The two pitch extraction steps are slow; the second took about 30 minutes on a 1
 
 ### Adding your own recordings
 
-Put audio files (WAV, MP3 or FLAC, at least 3 minutes each if you can) in `data/raw/my_recordings/`, with a `recordings.csv` listing them:
+Put audio files (WAV, MP3 or FLAC, at least 3 minutes each if you can, without long drum solos) in `data/raw/my_recordings/`, with a `recordings.csv` listing them:
 
 ```
 file,raga,artist,tonic_hz
@@ -114,6 +127,7 @@ To score the model:
 uv run python src/models/train_baseline.py            # per-raga results
 uv run python src/models/train_baseline.py --compare  # features and balancing
 uv run python src/models/evaluate_predict.py          # the predict command's method
+uv run python src/models/train_tonic.py               # finding the tonic (also saves it)
 ```
 
 ## Tests
@@ -122,7 +136,7 @@ uv run python src/models/evaluate_predict.py          # the predict command's me
 uv run python -m unittest discover -s tests
 ```
 
-They take a few seconds and use generated audio, so they don't need the dataset.
+They take under a minute and use generated audio, so they don't need the dataset.
 
 ## Layout
 
@@ -130,7 +144,7 @@ They take a few seconds and use generated audio, so they don't need the dataset.
 |---|---|
 | `main.py` | The `predict` command |
 | `src/data_prep/` | Download, clip, track pitch, read tonics |
-| `src/features/` | Pitch features and the artist split |
+| `src/features/` | Pitch features, finding the tonic, and the artist split |
 | `src/models/` | Training, evaluation and prediction |
-| `models/` | The saved model |
+| `models/` | The saved raga model and tonic finder |
 | `tests/` | Tests |

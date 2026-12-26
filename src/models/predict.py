@@ -2,13 +2,13 @@
 """
 Predict the raga of a new recording with the model from save_model.py.
 
-Up to MAX_CLIPS 20-second clips are spread evenly over the recording. Their
-pitch is pooled to estimate one tonic, each clip is classified, and the clip
+Up to MAX_CLIPS 20-second clips are spread evenly over the recording. Together
+they give one tonic (features/tonic.py), each clip is classified, and the clip
 scores are averaged. Besides the known ragas the model has an OTHER class,
 trained on recordings in ragas it doesn't know, so it can turn those away.
 
-Pooling matters: one 20 s clip gives the right tonic
-only about 60% of the time, and a wrong tonic usually means a wrong raga.
+Using many clips matters: one 20 s clip gives the right tonic only about 85% of
+the time, and a wrong tonic usually means a wrong raga.
 """
 import os
 from pathlib import Path
@@ -20,8 +20,10 @@ import soundfile as sf
 from data_prep.extract_pitch import estimate_tonic, extract_f0
 from data_prep.segment_audio import CLIP_SECONDS, HOP_SECONDS
 from features.note_transitions import pitch_to_transitions
+from features.tonic import drone_spectrum, find_tonic
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "raga_model.joblib"
+TONIC_MODEL_PATH = MODEL_PATH.with_name("tonic_model.joblib")
 MAX_CLIPS = 40
 
 OTHER = "other"
@@ -34,9 +36,10 @@ MIN_MARGIN = 0.10
 # Used instead for a model saved without the OTHER class.
 MIN_SCORE = 0.35
 
-# With fewer clips than this (about 3 minutes) an estimated tonic is wrong too
-# often to be confident whatever the score. Doesn't apply to a given tonic.
-MIN_CLIPS_FOR_TONIC = 12
+# With fewer clips than this (about a minute and a half) an estimated tonic is
+# wrong too often to be confident whatever the score. Doesn't apply to a given
+# tonic. train_tonic.py and evaluate_predict.py print results by clip count.
+MIN_CLIPS_FOR_TONIC = 6
 
 
 def pick_evenly(n_available: int, n_wanted: int) -> np.ndarray:
@@ -66,7 +69,8 @@ def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
     """pitch_clips is a list of (f0, voiced_flag, times).
 
     Returns (scores, tonic_hz): scores is one averaged value per class in
-    clf.classes_, or None if no pitch was found.
+    clf.classes_, or None if no pitch was found. Without a tonic, the most
+    held note is used, which is less reliable than find_tonic().
     """
     voiced = [(f0, flag & ~np.isnan(f0), times) for f0, flag, times in pitch_clips]
     voiced = [clip for clip in voiced if clip[1].any()]
@@ -83,9 +87,9 @@ def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
     return clf.predict_proba(X).mean(axis=0), tonic_hz
 
 
-def _clip_pitch(audio_path: str, offset: float):
-    f0, voiced_flag, times, _audio, _sr = extract_f0(audio_path, offset=offset, duration=CLIP_SECONDS)
-    return f0, voiced_flag, times
+def _analyse_clip(audio_path: str, offset: float):
+    f0, voiced_flag, times, audio, sr = extract_f0(audio_path, offset=offset, duration=CLIP_SECONDS)
+    return (f0, voiced_flag, times), drone_spectrum(audio, sr)
 
 
 def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Path = MODEL_PATH) -> dict:
@@ -96,9 +100,11 @@ def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Pa
     starts = clip_starts(sf.info(str(audio_path)).duration)
 
     n_jobs = min(len(starts), max(1, (os.cpu_count() or 2) // 2))
-    pitch_clips = joblib.Parallel(n_jobs=n_jobs)(
-        joblib.delayed(_clip_pitch)(str(audio_path), float(s)) for s in starts
-    )
+    pitch_clips, drones = zip(*joblib.Parallel(n_jobs=n_jobs)(
+        joblib.delayed(_analyse_clip)(str(audio_path), float(s)) for s in starts
+    ))
+    if not tonic_given:
+        tonic_hz = find_tonic(joblib.load(TONIC_MODEL_PATH), pitch_clips, drones)
     scores, tonic_hz = classify_pitch(clf, pitch_clips, tonic_hz)
     ranked, other, clear = ([], None, False) if scores is None else judge(clf.classes_, scores)
     too_short = not tonic_given and len(starts) < MIN_CLIPS_FOR_TONIC

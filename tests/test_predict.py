@@ -33,6 +33,9 @@ class StubModel:
     def predict_proba(self, X):
         return np.tile([1 - self.top, self.top], (len(X), 1))
 
+    def decision_function(self, X):  # when standing in for the tonic finder
+        return np.zeros(len(X))
+
 
 def held_note(hz, frames=200):
     return np.full(frames, float(hz)), np.ones(frames, dtype=bool), np.arange(frames) * 0.01
@@ -95,7 +98,7 @@ class ConfidenceTest(unittest.TestCase):
         with mock.patch.object(predict.joblib, "load", return_value=StubModel(top)), \
                 mock.patch.object(predict.sf, "info", return_value=mock.Mock(duration=seconds)), \
                 mock.patch.object(predict.joblib, "Parallel", return_value=list), \
-                mock.patch.object(predict.joblib, "delayed", return_value=lambda *_: held_note(150)):
+                mock.patch.object(predict.joblib, "delayed", return_value=lambda *_: (held_note(150), np.zeros((3, 600)))):
             return predict_file(Path("any.wav"), tonic_hz=tonic)
 
     def test_enough_audio_is_confident(self):
@@ -134,7 +137,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("Not sure.", out)
         self.assertIn("Closest match:", out)
-        self.assertIn("under about 3 minutes", out)
+        self.assertIn("under about a minute and a half", out)
         self.assertIn("Tonic: 14", out)
 
     def test_unknown_raga_message(self):
@@ -144,6 +147,12 @@ class CommandTest(unittest.TestCase):
             code, out = run_cli("predict", self.write(np.zeros(SR)))
         self.assertEqual(code, 0)
         self.assertIn("It may be a raga I don't know. Closest match: todi", out)
+
+    def test_missing_tonic_finder(self):
+        with mock.patch.object(predict, "TONIC_MODEL_PATH", self.dir / "none.joblib"):
+            code, out = run_cli("predict", self.write(np.zeros(SR)))
+        self.assertEqual(code, 1)
+        self.assertIn("No saved tonic finder", out)
 
     def test_silence(self):
         code, out = run_cli("predict", self.write(np.zeros(SR * 2)))

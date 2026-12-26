@@ -14,10 +14,13 @@ def predict(args) -> int:
     # Imported here so --help and simple mistakes don't wait for librosa.
     import soundfile as sf
 
-    from models.predict import MODEL_PATH, predict_file
+    from models.predict import MODEL_PATH, TONIC_MODEL_PATH, predict_file
 
     if not MODEL_PATH.exists():
         print("No saved model. Create it with: python src/models/save_model.py", file=sys.stderr)
+        return 1
+    if not args.tonic and not TONIC_MODEL_PATH.exists():
+        print("No saved tonic finder. Create it with: python src/models/train_tonic.py, or pass --tonic.", file=sys.stderr)
         return 1
     try:
         result = predict_file(args.audio, tonic_hz=args.tonic)
@@ -44,7 +47,7 @@ def predict(args) -> int:
     source = "given" if args.tonic else "estimated"
     print(f"Tonic: {result['tonic_hz']:.1f} Hz ({source}), from {result['n_clips']} clip(s)")
     if result["too_short"]:
-        print("Note: under about 3 minutes of audio, so the estimated tonic may be wrong. Pass --tonic if you know it.")
+        print("Note: under about a minute and a half of audio, so the estimated tonic may be wrong. Pass --tonic if you know it.")
     print("Only knows: " + ", ".join(sorted(r for r, _ in result["ranked"])))
     return 0
 

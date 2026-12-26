@@ -20,6 +20,7 @@ import soundfile as sf
 from joblib import Parallel, delayed
 
 from data_prep.build_metadata import RAGA_ALIASES
+from data_prep.annotated_tonic import TONIC_CORRECTIONS
 from data_prep.extract_pitch import estimate_tonic, extract_f0
 from data_prep.segment_audio import CLIP_SECONDS
 from models.predict import clip_starts
@@ -48,10 +49,12 @@ def find_other_recordings(saraga_root: Path) -> pd.DataFrame:
         if audio is None or len(tonic_files) != 1:
             continue
         artists = meta.get("album_artists") or meta.get("artists") or [{}]
+        recording_id = meta.get("mbid", meta_path.stem)
+        annotated = float(tonic_files[0].read_text(encoding="utf-8").split()[0])
         rows.append({
             "audio_path": str(audio), "raga": names[0], "artist": artists[0].get("name", ""),
-            "recording_id": meta.get("mbid", meta_path.stem),
-            "annotated_tonic_hz": float(tonic_files[0].read_text(encoding="utf-8").split()[0]),
+            "recording_id": recording_id,
+            "annotated_tonic_hz": TONIC_CORRECTIONS.get(recording_id, annotated),
         })
     return pd.DataFrame(rows)
 
