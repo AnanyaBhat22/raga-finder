@@ -26,7 +26,7 @@ import soundfile as sf
 from joblib import Parallel, delayed
 
 from data_prep.build_metadata import TARGET_RAGAS
-from data_prep.extract_pitch import estimate_tonic, extract_f0
+from data_prep.extract_pitch import estimate_tonic, extract_f0, prepare_pitch_tracking
 from data_prep.segment_audio import CLIP_SECONDS, HOP_SECONDS
 
 RECORDINGS_CSV = Path("data/raw/my_recordings/recordings.csv")
@@ -74,6 +74,7 @@ def import_recordings(recordings_csv: Path, output_csv: Path) -> pd.DataFrame:
     pitch_dir = output_csv.parent / "my_pitch"
     pitch_dir.mkdir(parents=True, exist_ok=True)
 
+    prepare_pitch_tracking()
     rows = []
     for rec in recordings.itertuples():
         path = recordings_csv.parent / rec.file

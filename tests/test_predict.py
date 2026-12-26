@@ -111,6 +111,17 @@ class ConfidenceTest(unittest.TestCase):
         self.assertEqual((r["too_short"], r["confident"]), (True, False))
         self.assertTrue(self.result(1, 0.9, tonic=150.0)["confident"])
 
+    def test_pitch_tracking_is_prepared_before_going_parallel(self):
+        """Otherwise a first run can leave librosa crashing from then on."""
+        calls = []
+        with mock.patch.object(predict, "prepare_pitch_tracking", side_effect=lambda: calls.append("prepare")), \
+                mock.patch.object(predict.sf, "info", side_effect=lambda _: mock.Mock(duration=60)), \
+                mock.patch.object(predict.joblib, "load", return_value=StubModel(0.9)), \
+                mock.patch.object(predict.joblib, "Parallel", side_effect=lambda **_: calls.append("parallel") or list), \
+                mock.patch.object(predict.joblib, "delayed", return_value=lambda *_: (held_note(150), np.zeros((3, 600)))):
+            predict_file(Path("any.wav"))
+        self.assertEqual(calls, ["prepare", "parallel"])
+
     def test_low_score_is_not_confident(self):
         with mock.patch.object(predict, "MIN_SCORE", 0.7):
             self.assertFalse(self.result(MAX_CLIPS, 0.6)["confident"])

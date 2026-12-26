@@ -21,7 +21,7 @@ from joblib import Parallel, delayed
 
 from data_prep.build_metadata import RAGA_ALIASES
 from data_prep.annotated_tonic import TONIC_CORRECTIONS
-from data_prep.extract_pitch import estimate_tonic, extract_f0
+from data_prep.extract_pitch import estimate_tonic, extract_f0, prepare_pitch_tracking
 from data_prep.segment_audio import CLIP_SECONDS
 from models.predict import clip_starts
 
@@ -78,6 +78,7 @@ def extract_other(saraga_root: Path, output_csv: Path) -> pd.DataFrame:
             clips.append({**rec._asdict(), "start": float(start),
                           "pitch_path": str(pitch_dir / f"{rec.recording_id}_{start:.0f}s_pitch.npz")})
     print(f"{len(recordings)} recordings in {recordings['raga'].nunique()} other ragas, {len(clips)} clips")
+    prepare_pitch_tracking()
     Parallel(n_jobs=max(1, (os.cpu_count() or 2) - 2), verbose=1)(
         delayed(_extract_clip)(c["audio_path"], c["start"], Path(c["pitch_path"])) for c in clips
     )

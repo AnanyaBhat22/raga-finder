@@ -41,6 +41,18 @@ def extract_f0(audio_path: str, sr_target: int = 44100, offset: float = 0.0, dur
     return f0, voiced_flag, times, audio, sr
 
 
+def prepare_pitch_tracking():
+    """Call this before running extract_f0() in several processes at once.
+
+    librosa compiles parts of pYIN the first time it runs and saves the result.
+    If several processes do that together, the saved copy can be corrupt, and
+    then every later run crashes. Tracking a short tone here first avoids it.
+    """
+    sr = 44100
+    tone = 0.3 * np.sin(2 * np.pi * 220 * np.arange(sr // 2) / sr)
+    librosa.pyin(tone.astype(np.float32), fmin=FMIN, fmax=FMAX, sr=sr)
+
+
 def estimate_tonic(f0: np.ndarray, voiced_flag: np.ndarray, cents_resolution: int = 10):
     """Estimate tonic (Hz) as the modal pitch class of voiced f0 frames.
 

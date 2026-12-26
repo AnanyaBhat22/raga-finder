@@ -17,7 +17,7 @@ import joblib
 import numpy as np
 import soundfile as sf
 
-from data_prep.extract_pitch import estimate_tonic, extract_f0
+from data_prep.extract_pitch import estimate_tonic, extract_f0, prepare_pitch_tracking
 from data_prep.segment_audio import CLIP_SECONDS, HOP_SECONDS
 from features.note_transitions import pitch_to_transitions
 from features.tonic import drone_spectrum, find_tonic
@@ -99,6 +99,7 @@ def predict_file(audio_path: Path, tonic_hz: float | None = None, model_path: Pa
     tonic_given = tonic_hz is not None
     starts = clip_starts(sf.info(str(audio_path)).duration)
 
+    prepare_pitch_tracking()
     n_jobs = min(len(starts), max(1, (os.cpu_count() or 2) // 2))
     pitch_clips, drones = zip(*joblib.Parallel(n_jobs=n_jobs)(
         joblib.delayed(_analyse_clip)(str(audio_path), float(s)) for s in starts
