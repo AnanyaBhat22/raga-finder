@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from data_prep.annotated_tonic import load_annotated_tonics
-from data_prep.import_recordings import add_my_recordings
+from data_prep.import_recordings import load_manifests
 from features.note_transitions import clip_to_transitions
 
 N_BINS = 60  # 20 cents per bin across 1200 cents
@@ -50,15 +50,14 @@ def clip_to_histogram(npz_path: str, tonic_hz: float) -> np.ndarray:
     return hist
 
 
-def build_feature_matrix(pitch_manifest_csv: Path, output_npz: Path, annotated_tonics: dict | None = None) -> np.ndarray:
-    """Covers Saraga plus anything from import_recordings.py.
+def build_feature_matrix(df: pd.DataFrame, my_tonics: dict, output_npz: Path, annotated_tonics: dict | None = None) -> np.ndarray:
+    """df and my_tonics are the known ragas from load_manifests().
 
     annotated_tonics is {recording_id: tonic_hz} for Saraga; None uses the
     estimates for everything."""
-    df, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
     if annotated_tonics is not None:
         annotated_tonics = annotated_tonics | my_tonics
-        df["tonic_hz"] = [annotated_tonics[r] for r in df["recording_id"]]
+        df = df.assign(tonic_hz=[annotated_tonics[r] for r in df["recording_id"]])
     features, transitions, labels, artists, clip_paths = [], [], [], [], []
 
     for _, row in df.iterrows():
@@ -84,10 +83,9 @@ def build_feature_matrix(pitch_manifest_csv: Path, output_npz: Path, annotated_t
     return X
 
 
-def build_other_features(other_manifest_csv: Path, output_npz: Path):
+def build_other_features(df: pd.DataFrame, output_npz: Path):
     """Note transitions for the ragas the classifier doesn't know, from
     extract_other_ragas.py, relative to their annotated tonics."""
-    df = pd.read_csv(other_manifest_csv)
     X = np.vstack([clip_to_transitions(p, t) for p, t in zip(df["pitch_path"], df["annotated_tonic_hz"])])
     np.savez(output_npz, X_transitions=X, raga=df["raga"].to_numpy(str), artist=df["artist"].to_numpy(str))
     print(f"Other ragas: {X.shape}")
@@ -99,12 +97,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     tonics = load_annotated_tonics(Path("data/processed/manifest.csv")) if args.tonic == "annotated" else None
+    known, my_tonics, other = load_manifests(
+        Path("data/processed/pitch_manifest.csv"), Path("data/processed/other_pitch_manifest.csv"))
     build_feature_matrix(
-        pitch_manifest_csv=Path("data/processed/pitch_manifest.csv"),
+        known, my_tonics,
         output_npz=Path("data/features/histogram_features.npz"),
         annotated_tonics=tonics,
     )
 
-    other_manifest = Path("data/processed/other_pitch_manifest.csv")
-    if other_manifest.exists():
-        build_other_features(other_manifest, Path("data/features/other_features.npz"))
+    if other is not None:
+        build_other_features(other, Path("data/features/other_features.npz"))

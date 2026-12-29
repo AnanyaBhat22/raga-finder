@@ -55,6 +55,7 @@ class WebTest(unittest.TestCase):
         response, body = self.request("GET", "/")
         self.assertEqual(response.status, 200)
         self.assertIn(b"Raga finder", body)
+        self.assertIn(b"mohanam, shankarabharanam and todi.", body)
         self.assertIn("connect-src 'self'", response.getheader("Content-Security-Policy"))
         self.assertEqual(self.request("GET", "/../main.py")[0].status, 404)
 

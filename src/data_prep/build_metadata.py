@@ -7,6 +7,11 @@ TARGET_RAGAS = {
     "mohanam", "shankarabharanam", "kalyani", "todi",
     "bhairavi", "kambhoji"
 }
+# Ragas the classifier also learns if you list recordings of your own in them
+# (import_recordings.py), and how Saraga's metadata spells them. Saraga alone has
+# too few singers in these.
+EXTRA_RAGAS = {"kamas": "kamās"}
+
 # hindolam and hamsadhwani excluded from v1: Saraga has only one artist/
 # recording for each, so an artist-disjoint split is impossible for them.
 # Revisit once self-recorded samples give them a second, independent artist.

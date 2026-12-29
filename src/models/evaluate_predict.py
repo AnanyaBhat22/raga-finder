@@ -18,7 +18,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 
 from data_prep.annotated_tonic import load_annotated_tonics
-from data_prep.import_recordings import add_my_recordings
+from data_prep.import_recordings import load_manifests
 from features.tonic import rank_tonics
 from models.predict import MAX_CLIPS, MIN_MARGIN, OTHER, answer, pick_evenly
 from models.train_baseline import load_features, make_classifier
@@ -72,9 +72,8 @@ def summarise(res: pd.DataFrame, margin: float) -> dict:
 
 def evaluate(feature_npz: Path, other_npz: Path, pitch_manifest_csv: Path, other_manifest_csv: Path,
              manifest_csv: Path):
-    known, my_tonics = add_my_recordings(pd.read_csv(pitch_manifest_csv))
+    known, my_tonics, other = load_manifests(pitch_manifest_csv, other_manifest_csv)
     known["annotated_tonic_hz"] = known["recording_id"].map(load_annotated_tonics(manifest_csv) | my_tonics)
-    other = pd.read_csv(other_manifest_csv)
     X_known, y_known = load_features(feature_npz, "transitions"), np.load(feature_npz)["y"]
     X_other = np.load(other_npz)["X_transitions"]
     if len(known) != len(X_known) or len(other) != len(X_other):

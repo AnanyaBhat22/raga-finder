@@ -129,6 +129,12 @@ uv run python src/features/pitch_histogram.py
 uv run python src/models/save_model.py
 ```
 
+### Teaching it Kamas
+
+Saraga has only four singers in Kamas, too few to learn it well, so the included model doesn't know it. To add it, list recordings with the raga `kamas` in `recordings.csv`, by at least six other singers, and rebuild as above. Saraga's own Kamas recordings are then used too. Kamas and kambhoji share most of their notes, so check the scores afterwards. More ragas can be allowed in `EXTRA_RAGAS` in `src/data_prep/build_metadata.py`.
+
+`src/data_prep/download_youtube.py --raga kamas` can help you find recordings. Use only what you are allowed to.
+
 To score the model:
 
 ```

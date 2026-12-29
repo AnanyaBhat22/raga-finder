@@ -5,6 +5,7 @@ A web page for predict.py, for use on this computer: python main.py web
 It listens on 127.0.0.1 only, so other computers can't reach it. Uploaded audio
 goes to a temporary file that is deleted as soon as it has been analysed.
 """
+import functools
 import json
 import os
 import tempfile
@@ -34,6 +35,12 @@ class BadRequest(Exception):
         self.status, self.error = status, error
 
 
+@functools.cache
+def page() -> bytes:
+    *most, last = predict.known_ragas()
+    return PAGE.read_text(encoding="utf-8").replace("{{ragas}}", f"{', '.join(most)} and {last}").encode("utf-8")
+
+
 def analyse(path: Path, tonic_hz: float | None) -> dict:
     """What the page shows for one audio file."""
     try:
@@ -52,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "forbidden", "message": "Open this page at its 127.0.0.1 address."})
         if urlsplit(self.path).path != "/":
             return self._json(404, {"error": "not_found", "message": "Not found."})
-        self._send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+        self._send(200, "text/html; charset=utf-8", page())
 
     def do_POST(self):
         try:

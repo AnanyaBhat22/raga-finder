@@ -88,6 +88,10 @@ def verdict(result: dict) -> str:
     return f"Not sure. Closest match: {best}"
 
 
+def known_ragas(model_path: Path = MODEL_PATH) -> list[str]:
+    return [str(c) for c in joblib.load(model_path).classes_ if c != OTHER]
+
+
 def classify_pitch(clf, pitch_clips: list, tonic_hz: float | None = None):
     """pitch_clips is a list of (f0, voiced_flag, times).
 

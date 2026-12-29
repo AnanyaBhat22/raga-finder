@@ -14,7 +14,7 @@ import pandas as pd
 import soundfile as sf
 
 from data_prep.extract_other_ragas import find_other_recordings
-from data_prep.import_recordings import add_my_recordings, import_recordings, read_recordings
+from data_prep.import_recordings import add_my_recordings, import_recordings, load_manifests, read_recordings
 
 SR = 22050
 
@@ -50,6 +50,25 @@ class ImportTest(unittest.TestCase):
         both, tonics = add_my_recordings(saraga, self.dir / "none.csv")
         self.assertIs(both, saraga)
         self.assertEqual(tonics, {})
+
+    def test_your_recordings_can_add_a_raga(self):
+        def save(name, rows):
+            pd.DataFrame(rows).to_csv(self.dir / name, index=False)
+            return self.dir / name
+
+        saraga = save("saraga.csv", [{"recording_id": "s1", "raga": "todi", "clip_path": "s1.wav"}])
+        other = save("other.csv", [
+            {"recording_id": r, "raga": raga, "audio_path": f"{r}.mp3", "pitch_path": f"{r}_30s_pitch.npz",
+             "annotated_tonic_hz": 150.0} for r, raga in (("k", "kamās"), ("b", "behāg"))])
+        for raga, known_ids, other_ids in (("kamas", ["s1", "my_a", "k"], ["b"]), ("todi", ["s1", "my_a"], ["k", "b"])):
+            mine = save("mine.csv", [{"recording_id": "my_a", "raga": raga, "annotated_tonic_hz": 196.0}])
+            known, tonics, rest = load_manifests(saraga, other, mine)
+            self.assertEqual((known["recording_id"].tolist(), rest["recording_id"].tolist()), (known_ids, other_ids))
+            self.assertEqual(set(tonics), set(known_ids) - {"s1"})
+        known, tonics, _ = load_manifests(saraga, other, save("mine.csv", [
+            {"recording_id": "my_a", "raga": "kamas", "annotated_tonic_hz": 196.0}]))
+        self.assertEqual((known["raga"].iloc[2], known["clip_path"].iloc[2], tonics["k"]), ("kamas", "k.mp3@30s", 150.0))
+        self.assertIsNone(load_manifests(saraga, self.dir / "none.csv", mine)[2])
 
     def test_all_problems_are_reported_together(self):
         path = self.listing("a.wav,mohana,Singer 1,G", "gone.wav,todi,,196", "a.wav,todi,Singer 1,196")

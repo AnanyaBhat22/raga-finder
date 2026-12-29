@@ -27,7 +27,7 @@ from sklearn.preprocessing import StandardScaler
 
 from data_prep.annotated_tonic import load_annotated_tonics
 from data_prep.extract_pitch import estimate_tonic
-from data_prep.import_recordings import add_my_recordings
+from data_prep.import_recordings import load_manifests
 from data_prep.segment_audio import CLIP_SECONDS
 from features.tonic import drone_spectrum, tonic_candidates
 from models.predict import MAX_CLIPS, TONIC_MODEL_PATH, pick_evenly
@@ -45,15 +45,16 @@ def cents_off(estimate, truth):
 def load_clips() -> pd.DataFrame:
     """One row per clip of every recording with a known tonic: where its audio
     and pitch are, its annotated tonic, and whether it is one of your own."""
-    known, my_tonics = add_my_recordings(pd.read_csv("data/processed/pitch_manifest.csv"))
+    known, my_tonics, other = load_manifests(
+        Path("data/processed/pitch_manifest.csv"), Path("data/processed/other_pitch_manifest.csv"))
     known["annotated_tonic_hz"] = known["recording_id"].map(
         load_annotated_tonics(Path("data/processed/manifest.csv")) | my_tonics)
-    known["mine"] = known["recording_id"].isin(my_tonics)
+    known["mine"] = known["recording_id"].str.startswith("my_")
     # Saraga's clips are files of their own; own recordings are "file@seconds".
     parts = known["clip_path"].str.extract(r"^(?P<audio>.*?)(?:@(?P<start>\d+)s)?$")
     known["audio"], known["start"] = parts["audio"], parts["start"].fillna(0).astype(float)
 
-    other = pd.read_csv("data/processed/other_pitch_manifest.csv").rename(columns={"audio_path": "audio"})
+    other = other.rename(columns={"audio_path": "audio"})
     other["start"] = [float(re.search(r"_(\d+)s_pitch", p)[1]) for p in other["pitch_path"]]
     other["mine"] = False
     columns = ["recording_id", "raga", "artist", "audio", "start", "pitch_path", "annotated_tonic_hz", "mine"]
