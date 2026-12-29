@@ -58,6 +58,42 @@ class DownloadYoutubeTest(unittest.TestCase):
         with (self.dir / "downloads.csv").open(encoding="utf-8-sig", newline="") as f:
             self.assertEqual([r["title"] for r in csv.DictReader(f)], ["கமாஸ்", "x"])
 
+    def test_titles(self):
+        for title, raga, fits in (
+            ("Brochevarevarura | Khamas | Adi", "kamas", True),
+            ("Sujana Jeevana - Raga Kamās", "Khamas", True),
+            ("Mate - Khamach daru varnam", "kamas", True),
+            ("Raga Khamaj Thumri", "kamas", False),
+            ("Khamas on violin", "kamas", False),
+            ("Bala Gopala | Bhairavi", "bhairavi", True),
+            ("Sindhu Bhairavi thillana", "bhairavi", False),
+            ("Anandabhairavi", "bhairavi", False),
+            ("Raag Bhairavi", "bhairavi", False),
+            ("Bhairavi Raagam", "bhairavi", True),
+            ("Endaro Mahanubhavulu", "kamas", False),
+            ("Endukani - Sankarabharanam", "shankarabharanam", True),
+            ("Kaddanuvariki - Thodi", "todi", True),
+            ("O Rangasayee | Kambodhi", "kambhoji", True),
+            ("Hari Kambhoji", "kambhoji", False),
+            ("Dinamani Vamsa | Hari Kambhoji", "hari kambhoji", True),
+        ):
+            with self.subTest(title):
+                self.assertEqual(yt.title_fits(title, raga), fits)
+
+    def test_choice(self):
+        self.assertEqual(yt.read_choice("1, 3 5-7 3", 8), [1, 3, 5, 6, 7])
+        self.assertEqual(yt.read_choice("", 8), [])
+        for bad in ("0", "9", "x", "3-1"):
+            with self.assertRaises(ValueError):
+                yt.read_choice(bad, 8)
+
+    def test_search_then_choose(self):
+        videos = [{"id": i, "title": i, "duration": 300} for i in ("aa", "bb")]
+        with mock.patch.object(yt, "search", return_value=videos), mock.patch("builtins.input", side_effect=["7", "2"]):
+            code, out, tried = self.run_main("--raga", "kamas", save=lambda link, folder: (folder / "x", True))
+        self.assertEqual((code, tried), (0, ["https://www.youtube.com/watch?v=bb"]))
+        self.assertIn("'7' is not a number from 1 to 2", out)
+
 
 if __name__ == "__main__":
     unittest.main()
